@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { auth, db, ensureAuthPersistence } from '../firebase';
+import { auth, db, ensureAuthPersistence, FIREBASE_PROJECT_ID } from '../firebase';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
 import { fetchUserProfile, normalizeUserDoc, signOutHospital } from '../services/authService';
 import {
@@ -53,9 +53,9 @@ function formatUserProfileError(err: unknown, user: FirebaseUser): string {
     msg.includes('Missing or insufficient permissions')
   ) {
     if (!user.emailVerified) {
-      return `Không đủ quyền đọc hồ sơ users/${user.uid} từ Firestore. Tài khoản Email/Mật khẩu hiện chưa xác minh email hoặc Firestore Rules trên dự án an-lao-hospital chưa được cập nhật (chạy: firebase deploy --only firestore:rules).`;
+      return `Không đủ quyền đọc hồ sơ users/${user.uid} từ Firestore. Tài khoản Email/Mật khẩu hiện chưa xác minh email hoặc Firestore Rules trên dự án ${FIREBASE_PROJECT_ID} chưa được cập nhật.`;
     }
-    return `Firestore Security Rules trên dự án an-lao-hospital đang từ chối đọc users/${user.uid}. Vui lòng triển khai file firestore.rules mới lên Firebase.`;
+    return `Firestore Security Rules trên dự án ${FIREBASE_PROJECT_ID} đang từ chối đọc users/${user.uid}. Vui lòng triển khai file firestore.rules mới lên Firebase.`;
   }
   return extractFriendlyFirebaseError(err);
 }

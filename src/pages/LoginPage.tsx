@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import {
   AlertCircle,
+  Check,
   Clock,
+  Copy,
+  ExternalLink,
   FileSearch,
   KeyRound,
   Lock,
@@ -12,8 +15,10 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
+import firestoreRulesRaw from '../../firestore.rules?raw';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID } from '../firebase';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
 import {
   createPendingUserProfile,
@@ -45,6 +50,8 @@ export const LoginPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [creatingProfile, setCreatingProfile] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [copiedRules, setCopiedRules] = useState(false);
+  const [copiedUid, setCopiedUid] = useState(false);
 
   if (!authReady || loading || accountState === 'loading') {
     return <LoadingSpinner fullScreen label="Đang kiểm tra phiên đăng nhập..." />;
@@ -180,6 +187,12 @@ export const LoginPage: React.FC = () => {
 
   // Unexpected error reading users/{uid}
   if (firebaseUser && accountState === 'error') {
+    const isRulesPermissionIssue = Boolean(
+      authError &&
+        (authError.includes('Firestore Security Rules') ||
+          authError.includes('Không đủ quyền đọc hồ sơ'))
+    );
+
     const handleResendVerification = async () => {
       try {
         await sendCurrentUserEmailVerification();
@@ -189,16 +202,108 @@ export const LoginPage: React.FC = () => {
       }
     };
 
+    const handleCopyRules = async () => {
+      try {
+        await navigator.clipboard.writeText(firestoreRulesRaw);
+        setCopiedRules(true);
+        toast.success(
+          'Đã sao chép firestore.rules',
+          `Mở Firebase Console → Firestore Database → Rules của dự án ${FIREBASE_PROJECT_ID} để dán và Publish.`
+        );
+        setTimeout(() => setCopiedRules(false), 2500);
+      } catch {
+        toast.error('Không thể sao chép tự động', 'Vui lòng mở file firestore.rules trong mã nguồn để sao chép.');
+      }
+    };
+
+    const handleCopyUid = async () => {
+      try {
+        await navigator.clipboard.writeText(firebaseUser.uid);
+        setCopiedUid(true);
+        toast.success('Đã sao chép UID', firebaseUser.uid);
+        setTimeout(() => setCopiedUid(false), 2000);
+      } catch {
+        toast.error('Không thể sao chép UID');
+      }
+    };
+
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-8 text-center shadow-sm">
-          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-4">
-            <AlertCircle className="w-6 h-6" />
+        <div
+          className={`${
+            isRulesPermissionIssue ? 'max-w-lg' : 'max-w-md'
+          } w-full bg-white border border-rose-200 rounded-xl p-7 sm:p-8 shadow-sm`}
+        >
+          <div className="text-center">
+            <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-4">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <h1 className="text-lg font-bold text-slate-900">Không thể tải hồ sơ người dùng</h1>
+            <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+              {authError ||
+                'Đã xảy ra lỗi khi đọc hồ sơ từ Firestore. Vui lòng thử lại hoặc liên hệ Quản trị viên.'}
+            </p>
           </div>
-          <h1 className="text-lg font-bold text-slate-900">Không thể tải hồ sơ người dùng</h1>
-          <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-            {authError || 'Đã xảy ra lỗi khi đọc hồ sơ từ Firestore. Vui lòng thử lại hoặc liên hệ Quản trị viên.'}
-          </p>
+
+          {isRulesPermissionIssue && (
+            <div className="mt-5 p-4 rounded-xl bg-slate-50 border border-slate-200 text-left space-y-3 text-xs text-slate-700">
+              <p className="font-semibold text-slate-900">
+                Hướng dẫn mở quyền đọc hồ sơ an toàn trên dự án <span className="font-mono-tabular">{FIREBASE_PROJECT_ID}</span>:
+              </p>
+              <ol className="list-decimal pl-4 space-y-1.5 text-slate-600 leading-relaxed">
+                <li>
+                  Nhấn <strong>Sao chép firestore.rules</strong> bên dưới (hoặc chạy{' '}
+                  <code className="px-1 py-0.5 bg-slate-200/70 rounded font-mono-tabular text-[11px]">
+                    firebase deploy --only firestore:rules
+                  </code>
+                  ).
+                </li>
+                <li>
+                  Mở <strong>Firebase Console → Firestore Database → Rules</strong>, thay thế toàn bộ và nhấn{' '}
+                  <strong>Publish</strong>.
+                </li>
+                <li>
+                  Sau khi Publish, nhấn <strong>Thử lại</strong>. Nếu là tài khoản Admin đầu tiên chưa có hồ sơ, hãy tạo document{' '}
+                  <code className="px-1 py-0.5 bg-slate-200/70 rounded font-mono-tabular text-[11px]">
+                    users/{firebaseUser.uid}
+                  </code>{' '}
+                  với <code className="font-mono-tabular">role: &quot;admin&quot;</code>,{' '}
+                  <code className="font-mono-tabular">status: &quot;active&quot;</code>,{' '}
+                  <code className="font-mono-tabular">isActive: true</code>,{' '}
+                  <code className="font-mono-tabular">isBlocked: false</code>.
+                </li>
+              </ol>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCopyRules}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors"
+                >
+                  {copiedRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedRules ? 'Đã sao chép Rules' : 'Sao chép firestore.rules'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyUid}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors"
+                >
+                  {copiedUid ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedUid ? 'Đã chép UID' : 'Sao chép UID'}
+                </button>
+                <a
+                  href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIRESTORE_DATABASE_ID}/rules`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Mở Firebase Rules
+                </a>
+              </div>
+            </div>
+          )}
+
           <div className="mt-6 space-y-2.5">
             {!firebaseUser.emailVerified && (
               <button
