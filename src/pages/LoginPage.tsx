@@ -1,11 +1,24 @@
 import React, { useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { FileSearch, KeyRound, Lock, LogIn, Mail, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  Clock,
+  FileSearch,
+  KeyRound,
+  Lock,
+  LogIn,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+  UserPlus,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
 import {
+  createPendingUserProfile,
   registerWithEmailPassword,
+  sendCurrentUserEmailVerification,
   signInWithEmailPassword,
   signInWithGoogle,
 } from '../services/authService';
@@ -13,7 +26,16 @@ import { DEMO_ACCOUNT_PRESETS } from '../services/demoAccountService';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 
 export const LoginPage: React.FC = () => {
-  const { firebaseUser, profile, authReady, loading, authError, logout } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    accountState,
+    authReady,
+    loading,
+    authError,
+    refreshProfile,
+    logout,
+  } = useAuth();
   const toast = useToast();
 
   const [mode, setMode] = useState<'google' | 'password'>('google');
@@ -21,19 +43,20 @@ export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [creatingProfile, setCreatingProfile] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  if (!authReady || loading) {
+  if (!authReady || loading || accountState === 'loading') {
     return <LoadingSpinner fullScreen label="Đang kiểm tra phiên đăng nhập..." />;
   }
 
-  // If authenticated and active, redirect to Dashboard
-  if (firebaseUser && profile && profile.isActive) {
+  // If authenticated and approved active, redirect to Dashboard
+  if (firebaseUser && accountState === 'active' && profile) {
     return <Navigate to="/dashboard" replace />;
   }
 
-  // If authenticated but account is locked by Admin
-  if (firebaseUser && profile && !profile.isActive) {
+  // Account explicitly blocked (isBlocked === true or status === 'blocked')
+  if (firebaseUser && accountState === 'blocked') {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-8 text-center shadow-sm">
@@ -42,7 +65,7 @@ export const LoginPage: React.FC = () => {
           </div>
           <h1 className="text-lg font-bold text-slate-900">Tài khoản đã bị khóa</h1>
           <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-            Tài khoản <strong>{profile.email}</strong> hiện đang ở trạng thái tạm khóa theo quyết định của Quản trị viên hệ thống.
+            Tài khoản <strong>{profile?.email || firebaseUser.email}</strong> hiện đang bị từ chối truy cập do đã bị khóa bởi Quản trị viên hệ thống.
           </p>
           <button
             type="button"
@@ -51,6 +74,160 @@ export const LoginPage: React.FC = () => {
           >
             Đăng xuất và đổi tài khoản
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Account exists in Firestore with role = 'pending' or status = 'pending'
+  if (firebaseUser && accountState === 'pending_approval') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-amber-200 rounded-xl p-8 text-center shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-4">
+            <Clock className="w-6 h-6" />
+          </div>
+          <h1 className="text-lg font-bold text-slate-900">Tài khoản đang chờ Admin phê duyệt</h1>
+          <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+            Hồ sơ của <strong>{profile?.email || firebaseUser.email}</strong> đã được ghi nhận với trạng thái{' '}
+            <span className="font-semibold text-amber-700">Chờ phê duyệt</span>. Vui lòng liên hệ Quản trị viên bệnh viện để được cấp vai trò và kích hoạt quyền truy cập.
+          </p>
+          <div className="mt-4 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-500 font-mono-tabular">
+            UID: {firebaseUser.uid}
+          </div>
+          <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={refreshProfile}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Kiểm tra lại
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+            >
+              Đăng xuất
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Firebase Auth session exists, but users/{uid} document does NOT exist in Firestore
+  if (firebaseUser && accountState === 'profile_missing') {
+    const handleRequestProfile = async () => {
+      setCreatingProfile(true);
+      try {
+        await createPendingUserProfile(firebaseUser);
+        await refreshProfile();
+        toast.success(
+          'Đã gửi yêu cầu tạo hồ sơ',
+          'Hồ sơ của bạn đang ở trạng thái chờ Admin phê duyệt.'
+        );
+      } catch (err) {
+        toast.error('Không thể tạo hồ sơ chờ duyệt', extractFriendlyFirebaseError(err));
+      } finally {
+        setCreatingProfile(false);
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center mx-auto mb-4">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h1 className="text-lg font-bold text-slate-900">Hồ sơ người dùng chưa được tạo</h1>
+          <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+            Tài khoản <strong>{firebaseUser.email || firebaseUser.uid}</strong> đã xác thực đăng nhập nhưng chưa có hồ sơ nhân sự trong hệ thống (<code className="font-mono-tabular text-xs">users/{firebaseUser.uid}</code>).
+          </p>
+          <div className="mt-6 space-y-2.5">
+            <button
+              type="button"
+              disabled={creatingProfile}
+              onClick={handleRequestProfile}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-60 rounded-lg transition-colors"
+            >
+              <UserPlus className="w-4 h-4" />
+              {creatingProfile ? 'Đang gửi yêu cầu...' : 'Tạo hồ sơ chờ Admin phê duyệt'}
+            </button>
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={refreshProfile}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Tải lại hồ sơ
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                className="flex-1 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+              >
+                Đăng xuất
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Unexpected error reading users/{uid}
+  if (firebaseUser && accountState === 'error') {
+    const handleResendVerification = async () => {
+      try {
+        await sendCurrentUserEmailVerification();
+        toast.success('Đã gửi email xác minh', `Kiểm tra hộp thư ${firebaseUser.email} để xác minh.`);
+      } catch (err) {
+        toast.error('Không thể gửi email xác minh', extractFriendlyFirebaseError(err));
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-8 text-center shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-4">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h1 className="text-lg font-bold text-slate-900">Không thể tải hồ sơ người dùng</h1>
+          <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+            {authError || 'Đã xảy ra lỗi khi đọc hồ sơ từ Firestore. Vui lòng thử lại hoặc liên hệ Quản trị viên.'}
+          </p>
+          <div className="mt-6 space-y-2.5">
+            {!firebaseUser.emailVerified && (
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors"
+              >
+                <Mail className="w-4 h-4" />
+                Gửi email xác minh ({firebaseUser.email})
+              </button>
+            )}
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={refreshProfile}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Thử lại
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                className="flex-1 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+              >
+                Đăng xuất
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -86,7 +263,10 @@ export const LoginPage: React.FC = () => {
     try {
       if (isRegister) {
         await registerWithEmailPassword(email, password);
-        toast.success('Đăng ký tài khoản thành công', 'Tài khoản mới được cấp quyền Bác sĩ mặc định.');
+        toast.success(
+          'Đăng ký tài khoản thành công',
+          'Hồ sơ mới đang ở trạng thái chờ Admin phê duyệt.'
+        );
       } else {
         await signInWithEmailPassword(email, password);
         toast.success('Đăng nhập thành công');
@@ -279,7 +459,7 @@ export const LoginPage: React.FC = () => {
                 {submitting
                   ? 'Đang xử lý...'
                   : isRegister
-                    ? 'Đăng ký tài khoản Bác sĩ'
+                    ? 'Đăng ký tài khoản chờ duyệt'
                     : 'Đăng nhập'}
               </button>
 

@@ -19,7 +19,7 @@ import {
   provisionDemoInvitesFallback,
   type ProvisionedDemoAccountResult,
 } from '../services/demoAccountService';
-import { HOSPITAL_DEPARTMENTS, ROLE_LABELS, type UserRole } from '../types';
+import { HOSPITAL_DEPARTMENTS, ROLE_LABELS, type StaffRole } from '../types';
 
 interface DemoAccountsModalProps {
   open: boolean;
@@ -27,7 +27,7 @@ interface DemoAccountsModalProps {
 }
 
 interface EditableDemoAccount {
-  role: UserRole;
+  role: StaffRole;
   roleTitle: string;
   scopeSummary: string;
   email: string;

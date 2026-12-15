@@ -1,11 +1,11 @@
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../firebase';
-import type { HospitalUser, UserRole } from '../types';
+import type { HospitalUser, StaffRole } from '../types';
 import { createAuditLog } from './auditLogService';
 import { createStaffInvite } from './userService';
 
 export interface DemoAccountPreset {
-  role: UserRole;
+  role: StaffRole;
   roleTitle: string;
   email: string;
   displayName: string;
@@ -56,7 +56,7 @@ export const DEMO_ACCOUNT_PRESETS: DemoAccountPreset[] = [
 export interface ProvisionedDemoAccountResult {
   uid: string;
   email: string;
-  role: UserRole;
+  role: StaffRole;
   displayName: string;
   staffCode: string;
   department: string;
@@ -67,7 +67,7 @@ export async function provisionDemoAccountsViaCloudFunction(
   actor: HospitalUser,
   password: string,
   accounts: Array<{
-    role: UserRole;
+    role: StaffRole;
     email: string;
     displayName: string;
     staffCode: string;
@@ -99,7 +99,7 @@ export async function provisionDemoAccountsViaCloudFunction(
 export async function provisionDemoInvitesFallback(
   actor: HospitalUser,
   accounts: Array<{
-    role: UserRole;
+    role: StaffRole;
     email: string;
     displayName: string;
     staffCode: string;

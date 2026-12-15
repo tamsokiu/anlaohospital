@@ -59,8 +59,10 @@ export const onUserProfileChanged = onDocumentWritten(
     if (!data || data.isDemo === true) return;
 
     const uid = event.params.userId;
-    const role = typeof data.role === 'string' && ALLOWED_ROLES.has(data.role) ? data.role : 'doctor';
-    const isActive = data.isActive === true;
+    const role = typeof data.role === 'string' && ALLOWED_ROLES.has(data.role) ? data.role : 'pending';
+    const isBlocked = data.isBlocked === true || data.status === 'blocked';
+    const isPending = role === 'pending' || data.status === 'pending';
+    const isActive = !isBlocked && !isPending && data.isActive === true;
 
     try {
       await admin.auth().setCustomUserClaims(uid, { role, isActive });
@@ -179,15 +181,17 @@ export const provisionDemoAccounts = onCall({ region: REGION, cors: true }, asyn
     throw new HttpsError('unauthenticated', 'Yêu cầu đăng nhập bằng tài khoản đã xác minh email.');
   }
 
-  const callerEmail = (request.auth.token.email ?? '').toLowerCase();
-  const isBootstrapAdmin = callerEmail === 'nguyenbaolong1205@gmail.com';
-
-  if (!isBootstrapAdmin) {
-    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
-    const caller = callerSnap.data();
-    if (!callerSnap.exists || caller?.role !== 'admin' || caller?.isActive !== true) {
-      throw new HttpsError('permission-denied', 'Chỉ Admin đang hoạt động mới được tạo tài khoản demo.');
-    }
+  const callerSnap = await db.collection('users').doc(request.auth.uid).get();
+  const caller = callerSnap.data();
+  if (
+    !callerSnap.exists ||
+    caller?.role !== 'admin' ||
+    caller?.isActive !== true ||
+    caller?.isBlocked === true ||
+    caller?.status === 'pending' ||
+    caller?.status === 'blocked'
+  ) {
+    throw new HttpsError('permission-denied', 'Chỉ Admin đang hoạt động mới được tạo tài khoản demo.');
   }
 
   const password = typeof request.data?.password === 'string' ? request.data.password : '';
@@ -274,6 +278,8 @@ export const provisionDemoAccounts = onCall({ region: REGION, cors: true }, asyn
         phone: existingDoc.exists ? String(existingDoc.data()?.phone ?? '') : '',
         avatarUrl: existingDoc.exists ? String(existingDoc.data()?.avatarUrl ?? '') : '',
         isActive: true,
+        status: 'active',
+        isBlocked: false,
         isDemo: true,
         notificationsEnabled: true,
         createdAt: existingDoc.exists ? existingDoc.data()?.createdAt ?? now : now,

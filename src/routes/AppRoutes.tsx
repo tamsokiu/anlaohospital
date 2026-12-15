@@ -20,23 +20,23 @@ import { ProfilePage } from '../pages/ProfilePage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { StatisticsReportsPage } from '../pages/StatisticsReportsPage';
 import { UserManagementPage } from '../pages/UserManagementPage';
-import type { UserRole } from '../types';
+import type { StaffRole } from '../types';
 
 const ProtectedRoute: React.FC<{
-  allowedRoles?: UserRole[];
+  allowedRoles?: StaffRole[];
   children: React.ReactNode;
 }> = ({ allowedRoles, children }) => {
-  const { firebaseUser, profile, effectiveRole, authReady, loading } = useAuth();
+  const { firebaseUser, profile, accountState, effectiveRole, authReady, loading } = useAuth();
 
-  if (!authReady || loading) {
-    return <LoadingSpinner fullScreen label="Đang xác thực quyền truy cập..." />;
+  if (!authReady || loading || accountState === 'loading') {
+    return <LoadingSpinner fullScreen label="Đang xác thực phiên đăng nhập..." />;
   }
 
-  if (!firebaseUser || !profile) {
+  if (!firebaseUser || accountState === 'unauthenticated') {
     return <Navigate to="/login" replace />;
   }
 
-  if (!profile.isActive) {
+  if (accountState !== 'active' || !profile) {
     return <Navigate to="/login" replace />;
   }
 

@@ -24,14 +24,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useHospitalData } from '../hooks/useHospitalData';
-import { ROLE_LABELS, type UserRole } from '../types';
+import { ROLE_LABELS, type StaffRole } from '../types';
 import { getMedicineAlertLevel } from '../utils/format';
 
 interface NavItem {
   to: string;
   label: string;
   icon: React.ReactNode;
-  roles: UserRole[];
+  roles: StaffRole[];
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -264,7 +264,7 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
             <select
               value={previewRole ?? 'admin'}
               onChange={(e) => {
-                const val = e.target.value as UserRole;
+                const val = e.target.value as StaffRole;
                 setPreviewRole(val === 'admin' ? null : val);
                 navigate('/dashboard');
               }}

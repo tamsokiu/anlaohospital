@@ -26,6 +26,7 @@ import { useHospitalData } from '../hooks/useHospitalData';
 import { subscribePrescriptionItemsForReports } from '../services/prescriptionService';
 import {
   HOSPITAL_DEPARTMENTS,
+  isApprovedActiveUser,
   PRESCRIPTION_STATUS_LABELS,
   type PrescriptionItem,
 } from '../types';
@@ -34,7 +35,7 @@ import { formatDateOnly, formatNumber, toIsoDateInput } from '../utils/format';
 const PIE_COLORS = ['#0D9488', '#D97706', '#0284C7', '#DC2626'];
 
 export const StatisticsReportsPage: React.FC = () => {
-  const { profile, authReady } = useAuth();
+  const { profile, authReady, accountState } = useAuth();
   const { prescriptions, dispenses, loading } = useHospitalData();
   const toast = useToast();
   const reportAreaRef = useRef<HTMLDivElement>(null);
@@ -47,7 +48,9 @@ export const StatisticsReportsPage: React.FC = () => {
   const [exportingPdf, setExportingPdf] = useState(false);
 
   useEffect(() => {
-    if (!authReady || !profile?.uid || !profile?.isActive) return;
+    if (!authReady || accountState !== 'active' || !isApprovedActiveUser(profile) || !profile) {
+      return;
+    }
     const unsub = subscribePrescriptionItemsForReports(
       profile.role,
       profile.uid,
@@ -55,7 +58,7 @@ export const StatisticsReportsPage: React.FC = () => {
       () => {}
     );
     return () => unsub();
-  }, [authReady, profile?.uid, profile?.role, profile?.isActive]);
+  }, [authReady, accountState, profile]);
 
   const filteredPrescriptions = useMemo(() => {
     return prescriptions.filter((rx) => {

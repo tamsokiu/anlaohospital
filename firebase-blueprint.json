@@ -8,7 +8,9 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager"] },
+        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager", "pending"] },
+        "status": { "type": "string", "enum": ["pending", "active", "blocked"] },
+        "isBlocked": { "type": "boolean" },
         "staffCode": { "type": "string", "maxLength": 32 },
         "department": { "type": "string", "maxLength": 100 },
         "phone": { "type": "string", "maxLength": 24 },
@@ -19,7 +21,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "displayName", "role", "staffCode", "department", "phone", "avatarUrl", "isActive", "isDemo", "notificationsEnabled", "createdAt", "updatedAt"]
+      "required": ["uid", "email", "displayName", "role"]
     },
     "UserInvite": {
       "title": "UserInvite",
@@ -181,7 +183,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "actorRole": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager"] },
+        "actorRole": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager", "pending"] },
         "action": { "type": "string", "minLength": 1, "maxLength": 60 },
         "targetType": { "type": "string", "enum": ["auth", "prescription", "medicine", "dispense", "user", "system"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },

@@ -1,6 +1,8 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type UserRole = 'admin' | 'doctor' | 'pharmacist' | 'manager';
+export type StaffRole = 'admin' | 'doctor' | 'pharmacist' | 'manager';
+export type UserRole = StaffRole | 'pending';
+export type UserAccountStatus = 'pending' | 'active' | 'blocked';
 
 export type PrescriptionStatus = 'pending' | 'processing' | 'dispensed' | 'cancelled';
 
@@ -15,6 +17,8 @@ export interface HospitalUser {
   email: string;
   displayName: string;
   role: UserRole;
+  status?: UserAccountStatus;
+  isBlocked?: boolean;
   staffCode: string;
   department: string;
   phone: string;
@@ -24,6 +28,31 @@ export interface HospitalUser {
   notificationsEnabled: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export function getNormalizedAccountStatus(
+  user: Pick<HospitalUser, 'role' | 'status' | 'isBlocked' | 'isActive'> | null | undefined
+): UserAccountStatus {
+  if (!user) return 'pending';
+  if (user.isBlocked === true || user.status === 'blocked') {
+    return 'blocked';
+  }
+  if (user.role === 'pending' || user.status === 'pending') {
+    return 'pending';
+  }
+  if (user.isActive === false) {
+    return 'blocked';
+  }
+  return 'active';
+}
+
+export function isApprovedActiveUser(
+  user: Pick<HospitalUser, 'role' | 'status' | 'isBlocked' | 'isActive'> | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.role === 'pending') return false;
+  if (user.isBlocked === true) return false;
+  return getNormalizedAccountStatus(user) === 'active';
 }
 
 export interface UserInvite {
@@ -168,6 +197,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   doctor: 'Bác sĩ điều trị',
   pharmacist: 'Nhân viên dược',
   manager: 'Quản lý khoa/phòng',
+  pending: 'Chờ phê duyệt',
 };
 
 export const PRESCRIPTION_STATUS_LABELS: Record<PrescriptionStatus, string> = {

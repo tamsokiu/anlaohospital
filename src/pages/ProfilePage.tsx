@@ -63,7 +63,12 @@ export const ProfilePage: React.FC = () => {
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-lg font-bold text-slate-900">{profile.displayName}</h2>
-            <AccountStatusText isActive={profile.isActive} />
+            <AccountStatusText
+              isActive={profile.isActive}
+              status={profile.status}
+              isBlocked={profile.isBlocked}
+              role={profile.role}
+            />
           </div>
           <p className="text-sm text-sky-700 font-semibold">{ROLE_LABELS[profile.role]}</p>
           <p className="text-xs text-slate-500 font-mono-tabular">

@@ -3,10 +3,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
 import { subscribeMedicines } from '../services/medicineService';
 import { subscribeDispenses, subscribePrescriptions } from '../services/prescriptionService';
-import type { Dispense, Medicine, Prescription } from '../types';
+import { isApprovedActiveUser, type Dispense, type Medicine, type Prescription } from '../types';
 
 export function useHospitalData() {
-  const { authReady, profile } = useAuth();
+  const { authReady, accountState, profile } = useAuth();
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
   const [dispenses, setDispenses] = useState<Dispense[]>([]);
@@ -15,10 +15,10 @@ export function useHospitalData() {
 
   const uid = profile?.uid ?? null;
   const role = profile?.role ?? null;
-  const isActive = profile?.isActive ?? false;
+  const approvedActive = accountState === 'active' && isApprovedActiveUser(profile);
 
   useEffect(() => {
-    if (!authReady || !uid || !role || !isActive) {
+    if (!authReady || !approvedActive || !uid || !role || role === 'pending') {
       setMedicines([]);
       setPrescriptions([]);
       setDispenses([]);
@@ -84,7 +84,7 @@ export function useHospitalData() {
       unsubRxs();
       unsubDisps();
     };
-  }, [authReady, uid, role, isActive]);
+  }, [authReady, approvedActive, uid, role]);
 
   return { medicines, prescriptions, dispenses, loading, error };
 }

@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { browserLocalPersistence, getAuth, GoogleAuthProvider, setPersistence } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
 
@@ -19,6 +19,16 @@ const configuredFunctionsRegion = import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION
 
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+
+// Explicitly persist Firebase Auth session in local storage/IndexedDB across page reloads (F5)
+const authPersistencePromise = setPersistence(auth, browserLocalPersistence).catch((err) => {
+  console.warn('Firebase Auth persistence fallback warning:', err);
+});
+
+export async function ensureAuthPersistence(): Promise<void> {
+  await authPersistencePromise;
+}
+
 export const db =
   configuredDatabaseId && configuredDatabaseId !== '(default)'
     ? getFirestore(app, configuredDatabaseId)
@@ -30,7 +40,6 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = configuredDatabaseId || '(default)';
-export const BOOTSTRAP_ADMIN_EMAIL = 'nguyenbaolong1205@gmail.com';
 
 export async function testFirestoreConnection(): Promise<{
   ok: boolean;

@@ -17,6 +17,7 @@ import type { HospitalUser, UserInvite, UserRole } from '../types';
 import { emailToInviteId } from '../utils/format';
 import { BLUEPRINT_LIMITS, clampString } from '../utils/validation';
 import { createAuditLog } from './auditLogService';
+import { normalizeUserDoc } from './authService';
 import { syncUserClaimsServerSide } from './patientLookupService';
 
 export function subscribeUsers(
@@ -28,7 +29,7 @@ export function subscribeUsers(
   return onSnapshot(
     q,
     (snapshot) => {
-      onData(snapshot.docs.map((d) => d.data() as HospitalUser));
+      onData(snapshot.docs.map((d) => normalizeUserDoc(d.data() as Partial<HospitalUser>, d.id)));
     },
     (error) => {
       try {
@@ -136,22 +137,31 @@ export async function updateUserByAdmin(
   }
 ): Promise<void> {
   const path = `users/${targetUid}`;
+  const isPending = updates.role === 'pending';
+  const nextActive = !isPending && Boolean(updates.isActive);
+  const nextBlocked = !isPending && !updates.isActive;
+  const nextStatus = nextBlocked ? 'blocked' : isPending ? 'pending' : 'active';
+
   try {
     await updateDoc(doc(db, 'users', targetUid), {
       displayName: clampString(updates.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       role: updates.role,
+      status: nextStatus,
+      isBlocked: nextBlocked,
       staffCode: clampString(updates.staffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
       department: clampString(updates.department, BLUEPRINT_LIMITS.DEPARTMENT_MAX),
       phone: clampString(updates.phone, BLUEPRINT_LIMITS.PHONE_MAX),
-      isActive: Boolean(updates.isActive),
+      isActive: nextActive,
       updatedAt: serverTimestamp(),
     });
 
-    await syncUserClaimsServerSide({
-      uid: targetUid,
-      role: updates.role,
-      isActive: Boolean(updates.isActive),
-    });
+    if (updates.role !== 'pending') {
+      await syncUserClaimsServerSide({
+        uid: targetUid,
+        role: updates.role,
+        isActive: nextActive,
+      });
+    }
 
     await createAuditLog({
       actorId: actor.uid,
@@ -160,7 +170,7 @@ export async function updateUserByAdmin(
       action: 'UPDATE_USER',
       targetType: 'user',
       targetId: targetUid,
-      details: `Cập nhật tài khoản ${updates.displayName}: vai trò=${updates.role}, trạng thái=${updates.isActive ? 'Hoạt động' : 'Đã khóa'}`,
+      details: `Cập nhật tài khoản ${updates.displayName}: vai trò=${updates.role}, trạng thái=${nextStatus}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -171,19 +181,25 @@ export async function toggleUserActiveStatus(
   actor: HospitalUser,
   targetUser: HospitalUser
 ): Promise<void> {
-  const nextActive = !targetUser.isActive;
+  const nextBlocked = targetUser.isBlocked === true ? false : targetUser.isActive;
+  const nextActive = !nextBlocked && targetUser.role !== 'pending';
+  const nextStatus = nextBlocked ? 'blocked' : targetUser.role === 'pending' ? 'pending' : 'active';
   const path = `users/${targetUser.uid}`;
   try {
     await updateDoc(doc(db, 'users', targetUser.uid), {
       isActive: nextActive,
+      isBlocked: nextBlocked,
+      status: nextStatus,
       updatedAt: serverTimestamp(),
     });
 
-    await syncUserClaimsServerSide({
-      uid: targetUser.uid,
-      role: targetUser.role,
-      isActive: nextActive,
-    });
+    if (targetUser.role !== 'pending') {
+      await syncUserClaimsServerSide({
+        uid: targetUser.uid,
+        role: targetUser.role,
+        isActive: nextActive,
+      });
+    }
 
     await createAuditLog({
       actorId: actor.uid,
@@ -192,7 +208,7 @@ export async function toggleUserActiveStatus(
       action: 'TOGGLE_USER_STATUS',
       targetType: 'user',
       targetId: targetUser.uid,
-      details: `${nextActive ? 'Mở khóa' : 'Khóa'} tài khoản ${targetUser.displayName} (${targetUser.email})`,
+      details: `${nextBlocked ? 'Khóa' : 'Mở khóa'} tài khoản ${targetUser.displayName} (${targetUser.email})`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

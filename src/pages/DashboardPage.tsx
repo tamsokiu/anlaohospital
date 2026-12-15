@@ -22,7 +22,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useHospitalData } from '../hooks/useHospitalData';
 import { subscribeAuditLogs } from '../services/auditLogService';
 import { subscribePrescriptionItemsForReports } from '../services/prescriptionService';
-import { PRESCRIPTION_STATUS_LABELS, type AuditLog, type PrescriptionItem } from '../types';
+import {
+  isApprovedActiveUser,
+  PRESCRIPTION_STATUS_LABELS,
+  type AuditLog,
+  type PrescriptionItem,
+} from '../types';
 import { formatDateTime, formatNumber, getMedicineAlertLevel } from '../utils/format';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -33,14 +38,16 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export const DashboardPage: React.FC = () => {
-  const { profile, effectiveRole, authReady } = useAuth();
+  const { profile, effectiveRole, authReady, accountState } = useAuth();
   const { medicines, prescriptions, dispenses, loading } = useHospitalData();
 
   const [rxItems, setRxItems] = useState<PrescriptionItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   useEffect(() => {
-    if (!authReady || !profile?.uid || !profile?.isActive) return;
+    if (!authReady || accountState !== 'active' || !isApprovedActiveUser(profile) || !profile) {
+      return;
+    }
 
     const unsubItems = subscribePrescriptionItemsForReports(
       profile.role,
@@ -58,7 +65,7 @@ export const DashboardPage: React.FC = () => {
       unsubItems();
       if (unsubLogs) unsubLogs();
     };
-  }, [authReady, profile?.uid, profile?.role, profile?.isActive]);
+  }, [authReady, accountState, profile]);
 
   const kpis = useMemo(() => {
     const totalRx = prescriptions.length;

@@ -230,6 +230,7 @@ export const UserManagementPage: React.FC = () => {
             {(
               [
                 { id: 'all', label: 'Tất cả' },
+                { id: 'pending', label: 'Chờ duyệt' },
                 { id: 'admin', label: 'Admin' },
                 { id: 'doctor', label: 'Bác sĩ' },
                 { id: 'pharmacist', label: 'Dược sĩ' },
@@ -304,7 +305,12 @@ export const UserManagementPage: React.FC = () => {
                       {ROLE_LABELS[u.role]}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <AccountStatusText isActive={u.isActive} />
+                      <AccountStatusText
+                        isActive={u.isActive}
+                        status={u.status}
+                        isBlocked={u.isBlocked}
+                        role={u.role}
+                      />
                     </td>
                     <td className="py-3 px-4 font-mono-tabular text-xs text-slate-500 whitespace-nowrap">
                       {formatDateTime(u.createdAt)}
@@ -539,6 +545,7 @@ export const UserManagementPage: React.FC = () => {
                     <option value="doctor">Bác sĩ</option>
                     <option value="pharmacist">Dược sĩ</option>
                     <option value="manager">Quản lý</option>
+                    <option value="pending">Chờ phê duyệt</option>
                   </select>
                 </div>
                 <div>

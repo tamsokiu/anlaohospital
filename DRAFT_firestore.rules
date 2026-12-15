@@ -21,11 +21,11 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null;
     }
 
-    function isBootstrapAdmin() {
-      return isSignedIn() && request.auth.token.email == 'nguyenbaolong1205@gmail.com';
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
     function userDocExists() {
@@ -37,11 +37,18 @@ service cloud.firestore {
     }
 
     function isActiveUser() {
-      return isSignedIn() && userDocExists() && userDoc().isActive == true;
+      return isSignedIn()
+        && userDocExists()
+        && userDoc().role in ['admin', 'doctor', 'pharmacist', 'manager']
+        && (!('isBlocked' in userDoc()) || userDoc().isBlocked != true)
+        && (
+          (('status' in userDoc()) && userDoc().status == 'active' && (!('isActive' in userDoc()) || userDoc().isActive == true))
+          || (!('status' in userDoc()) && ('isActive' in userDoc()) && userDoc().isActive == true)
+        );
     }
 
     function isAdmin() {
-      return isBootstrapAdmin() || (isActiveUser() && userDoc().role == 'admin');
+      return isActiveUser() && userDoc().role == 'admin';
     }
 
     function isDoctor() {
@@ -71,32 +78,32 @@ service cloud.firestore {
     // 3. Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
 
     function isValidUserRole(role) {
-      return role in ['admin', 'doctor', 'pharmacist', 'manager'];
+      return role in ['admin', 'doctor', 'pharmacist', 'manager', 'pending'];
     }
 
     function isValidUser(data, userId) {
       return data.keys().hasAll([
-        'uid', 'email', 'displayName', 'role', 'staffCode', 'department',
-        'phone', 'avatarUrl', 'isActive', 'isDemo', 'notificationsEnabled',
-        'createdAt', 'updatedAt'
+        'uid', 'email', 'displayName', 'role'
       ]) && data.keys().hasOnly([
-        'uid', 'email', 'displayName', 'role', 'staffCode', 'department',
-        'phone', 'avatarUrl', 'isActive', 'isDemo', 'notificationsEnabled',
-        'createdAt', 'updatedAt'
+        'uid', 'email', 'displayName', 'role', 'status', 'isBlocked',
+        'staffCode', 'department', 'phone', 'avatarUrl', 'isActive',
+        'isDemo', 'notificationsEnabled', 'createdAt', 'updatedAt'
       ])
       && isValidId(data.uid) && data.uid == userId
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
       && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
       && isValidUserRole(data.role)
-      && data.staffCode is string && data.staffCode.size() <= 32
-      && data.department is string && data.department.size() <= 100
-      && data.phone is string && data.phone.size() <= 24
-      && data.avatarUrl is string && data.avatarUrl.size() <= 500
-      && data.isActive is bool
-      && data.isDemo is bool
-      && data.notificationsEnabled is bool
-      && data.createdAt is timestamp
-      && data.updatedAt is timestamp;
+      && (!('status' in data) || data.status in ['pending', 'active', 'blocked'])
+      && (!('isBlocked' in data) || data.isBlocked is bool)
+      && (!('staffCode' in data) || (data.staffCode is string && data.staffCode.size() <= 32))
+      && (!('department' in data) || (data.department is string && data.department.size() <= 100))
+      && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
+      && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+      && (!('isActive' in data) || data.isActive is bool)
+      && (!('isDemo' in data) || data.isDemo is bool)
+      && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)
+      && (!('createdAt' in data) || data.createdAt is timestamp)
+      && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidUserInvite(data, inviteId) {
@@ -306,7 +313,7 @@ service cloud.firestore {
 
     // 4. Collection Rules
 
-    // Users (PII Isolated: Owner or Admin only)
+    // Users (PII Isolated: Owner or Admin only; no auto-admin grant; self-create restricted to pending)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -315,26 +322,31 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || (isBootstrapAdmin() && isOwner(userId) && incoming().role == 'admin' && incoming().isActive == true)
-          || (isOwner(userId) && incoming().isDemo == false
+          || (isEmailVerified() && isOwner(userId) && incoming().isDemo == false
             && exists(/databases/$(database)/documents/userInvites/$(invitedKey()))
             && get(/databases/$(database)/documents/userInvites/$(invitedKey())).data.email.lower() == request.auth.token.email.lower()
+            && get(/databases/$(database)/documents/userInvites/$(invitedKey())).data.role != 'admin'
             && incoming().role == get(/databases/$(database)/documents/userInvites/$(invitedKey())).data.role
-            && incoming().isActive == get(/databases/$(database)/documents/userInvites/$(invitedKey())).data.isActive)
-          || (isOwner(userId) && incoming().role == 'doctor' && incoming().isActive == true && incoming().isDemo == false)
+            && incoming().isActive == get(/databases/$(database)/documents/userInvites/$(invitedKey())).data.isActive
+            && (!('isBlocked' in incoming()) || incoming().isBlocked == false))
+          || (isOwner(userId) && incoming().role == 'pending'
+            && (!('status' in incoming()) || incoming().status == 'pending')
+            && (!('isBlocked' in incoming()) || incoming().isBlocked == false)
+            && (!('isActive' in incoming()) || incoming().isActive == false)
+            && (!('isDemo' in incoming()) || incoming().isDemo == false))
         );
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().email == existing().email
-        && incoming().isDemo == existing().isDemo
-        && incoming().createdAt == existing().createdAt
+        && (!('isDemo' in existing()) || incoming().isDemo == existing().isDemo)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'role', 'staffCode', 'department', 'phone',
+            'displayName', 'role', 'status', 'isBlocked', 'staffCode', 'department', 'phone',
             'avatarUrl', 'isActive', 'notificationsEnabled', 'updatedAt'
           ]))
-          || (isOwner(userId) && existing().isActive == true && incoming().diff(existing()).affectedKeys().hasOnly([
+          || (isOwner(userId) && isActiveUser() && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'phone', 'department', 'avatarUrl', 'notificationsEnabled', 'updatedAt'
           ]))
         );
@@ -345,7 +357,7 @@ service cloud.firestore {
     match /userInvites/{inviteId} {
       allow get: if isValidId(inviteId) && (
         isAdmin()
-        || (isSignedIn() && (resource == null || existing().email == request.auth.token.email))
+        || (isEmailVerified() && (resource == null || existing().email == request.auth.token.email))
       );
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(inviteId) && isValidUserInvite(incoming(), inviteId)
