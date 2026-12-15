@@ -1,0 +1,205 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ClipboardCheck, Edit3, Printer, XCircle } from 'lucide-react';
+import { LoadingSpinner } from '../components/LoadingSpinner';
+import { PrescriptionPrintView } from '../components/PrescriptionPrintView';
+import { PrescriptionStatusText } from '../components/StatusText';
+import { useAuth } from '../contexts/AuthContext';
+import { useConfirm } from '../contexts/ConfirmContext';
+import { useToast } from '../contexts/ToastContext';
+import { extractFriendlyFirebaseError } from '../firebase/errors';
+import { cancelPrescription, getPrescriptionWithItems } from '../services/prescriptionService';
+import type { Prescription, PrescriptionItem } from '../types';
+import { formatDateTime } from '../utils/format';
+
+export const PrescriptionDetailPage: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { profile, effectiveRole } = useAuth();
+  const { confirm } = useConfirm();
+  const toast = useToast();
+
+  const [prescription, setPrescription] = useState<Prescription | null>(null);
+  const [items, setItems] = useState<PrescriptionItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [cancelling, setCancelling] = useState(false);
+
+  const loadData = async () => {
+    if (!id) return;
+    setLoading(true);
+    try {
+      const res = await getPrescriptionWithItems(id);
+      if (!res) {
+        toast.error('Không tìm thấy đơn thuốc');
+        navigate('/prescriptions');
+        return;
+      }
+      setPrescription(res.prescription);
+      setItems(res.items);
+    } catch (err) {
+      toast.error('Lỗi tải chi tiết đơn thuốc', extractFriendlyFirebaseError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  useEffect(() => {
+    if (!loading && prescription && searchParams.get('print') === '1') {
+      const timer = window.setTimeout(() => window.print(), 300);
+      return () => window.clearTimeout(timer);
+    }
+  }, [loading, prescription, searchParams]);
+
+  if (loading || !prescription) {
+    return <LoadingSpinner label="Đang tải chi tiết đơn thuốc..." />;
+  }
+
+  const canEdit =
+    prescription.status === 'pending' &&
+    prescription.doctorId === profile?.uid &&
+    (effectiveRole === 'doctor' || effectiveRole === 'admin');
+
+  const canDispense =
+    (prescription.status === 'pending' || prescription.status === 'processing') &&
+    (effectiveRole === 'pharmacist' || effectiveRole === 'admin');
+
+  const canCancel =
+    (prescription.status === 'pending' || prescription.status === 'processing') &&
+    ((effectiveRole === 'doctor' &&
+      prescription.doctorId === profile?.uid &&
+      prescription.status === 'pending') ||
+      effectiveRole === 'pharmacist' ||
+      effectiveRole === 'admin');
+
+  const handleCancel = async () => {
+    if (!profile) return;
+    const ok = await confirm({
+      title: 'Xác nhận hủy đơn thuốc',
+      message: `Bạn có chắc chắn muốn hủy đơn thuốc ${prescription.code} của bệnh nhân ${prescription.patientName}? Thao tác này không thể hoàn tác.`,
+      confirmLabel: 'Xác nhận hủy đơn',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    setCancelling(true);
+    try {
+      await cancelPrescription(profile, prescription, 'Hủy đơn theo xác nhận nghiệp vụ');
+      toast.success('Đã hủy đơn thuốc', prescription.code);
+      await loadData();
+    } catch (err) {
+      toast.error('Không thể hủy đơn thuốc', extractFriendlyFirebaseError(err));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-5xl mx-auto">
+      {/* Action Toolbar (Hidden when printing) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/prescriptions')}
+            className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            aria-label="Quay lại danh sách"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div>
+            <div className="flex items-center gap-3">
+              <h1 className="text-xl font-bold text-slate-900 font-mono-tabular">
+                {prescription.code}
+              </h1>
+              <PrescriptionStatusText status={prescription.status} />
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tạo lúc {formatDateTime(prescription.createdAt)} · Cập nhật {formatDateTime(prescription.updatedAt)}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {canEdit && (
+            <Link
+              to={`/prescriptions/create?edit=${prescription.id}`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+            >
+              <Edit3 className="w-4 h-4" />
+              Chỉnh sửa đơn
+            </Link>
+          )}
+          {canDispense && (
+            <Link
+              to={`/dispensing?rx=${prescription.id}`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg whitespace-nowrap"
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              Tiếp nhận & Cấp phát
+            </Link>
+          )}
+          {canCancel && (
+            <button
+              type="button"
+              disabled={cancelling}
+              onClick={handleCancel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap"
+            >
+              <XCircle className="w-4 h-4" />
+              Hủy đơn
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4" />
+            In đơn thuốc
+          </button>
+        </div>
+      </div>
+
+      {/* Printable & Visual Clinical View */}
+      <PrescriptionPrintView prescription={prescription} items={items} />
+
+      {/* Processing Timeline (Screen Only) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 no-print">
+        <h3 className="text-sm font-bold text-slate-900 mb-4">Tiến trình xử lý đơn thuốc</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+            <p className="font-semibold text-slate-800">1. Kê đơn bác sĩ</p>
+            <p className="text-slate-600 mt-1">{prescription.doctorName}</p>
+            <p className="font-mono-tabular text-slate-500 mt-0.5">
+              {formatDateTime(prescription.prescribedAt)}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+            <p className="font-semibold text-slate-800">2. Tiếp nhận Khoa Dược</p>
+            <p className="text-slate-600 mt-1">
+              {prescription.acceptedByName || 'Chưa tiếp nhận'}
+            </p>
+            <p className="font-mono-tabular text-slate-500 mt-0.5">
+              {prescription.acceptedAt ? formatDateTime(prescription.acceptedAt) : '—'}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+            <p className="font-semibold text-slate-800">3. Hoàn tất cấp phát</p>
+            <p className="text-slate-600 mt-1">
+              {prescription.dispensedByName || 'Chưa cấp phát'}
+            </p>
+            <p className="font-mono-tabular text-slate-500 mt-0.5">
+              {prescription.dispensedAt ? formatDateTime(prescription.dispensedAt) : '—'}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

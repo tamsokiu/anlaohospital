@@ -1,0 +1,6 @@
+{
+  "name": "AN LAO HOSPITAL – Hệ thống Quản lý Đơn thuốc",
+  "description": "Hệ thống quản lý đơn thuốc, cấp phát dược phẩm, tồn kho và thống kê nội bộ tại Bệnh viện Đa khoa Quốc tế An Lão trên nền tảng Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

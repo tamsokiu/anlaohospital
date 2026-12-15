@@ -1,0 +1,90 @@
+import { useEffect, useState } from 'react';
+import { useAuth } from '../contexts/AuthContext';
+import { extractFriendlyFirebaseError } from '../firebase/errors';
+import { subscribeMedicines } from '../services/medicineService';
+import { subscribeDispenses, subscribePrescriptions } from '../services/prescriptionService';
+import type { Dispense, Medicine, Prescription } from '../types';
+
+export function useHospitalData() {
+  const { authReady, profile } = useAuth();
+  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
+  const [dispenses, setDispenses] = useState<Dispense[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const uid = profile?.uid ?? null;
+  const role = profile?.role ?? null;
+  const isActive = profile?.isActive ?? false;
+
+  useEffect(() => {
+    if (!authReady || !uid || !role || !isActive) {
+      setMedicines([]);
+      setPrescriptions([]);
+      setDispenses([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    let loadedFlags = { meds: false, rxs: false, disps: false };
+
+    const checkDone = () => {
+      if (loadedFlags.meds && loadedFlags.rxs && loadedFlags.disps) {
+        setLoading(false);
+      }
+    };
+
+    const unsubMeds = subscribeMedicines(
+      (data) => {
+        setMedicines(data);
+        loadedFlags.meds = true;
+        checkDone();
+      },
+      (err) => {
+        setError(extractFriendlyFirebaseError(err));
+        loadedFlags.meds = true;
+        checkDone();
+      }
+    );
+
+    const unsubRxs = subscribePrescriptions(
+      role,
+      uid,
+      (data) => {
+        setPrescriptions(data);
+        loadedFlags.rxs = true;
+        checkDone();
+      },
+      (err) => {
+        setError(extractFriendlyFirebaseError(err));
+        loadedFlags.rxs = true;
+        checkDone();
+      }
+    );
+
+    const unsubDisps = subscribeDispenses(
+      role,
+      uid,
+      (data) => {
+        setDispenses(data);
+        loadedFlags.disps = true;
+        checkDone();
+      },
+      (err) => {
+        setError(extractFriendlyFirebaseError(err));
+        loadedFlags.disps = true;
+        checkDone();
+      }
+    );
+
+    return () => {
+      unsubMeds();
+      unsubRxs();
+      unsubDisps();
+    };
+  }, [authReady, uid, role, isActive]);
+
+  return { medicines, prescriptions, dispenses, loading, error };
+}

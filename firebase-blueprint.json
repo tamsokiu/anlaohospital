@@ -1,0 +1,229 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Tài khoản nhân sự bệnh viện (Admin, Bác sĩ, Dược sĩ, Quản lý khoa/phòng)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager"] },
+        "staffCode": { "type": "string", "maxLength": 32 },
+        "department": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "staffCode", "department", "phone", "avatarUrl", "isActive", "isDemo", "notificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "UserInvite": {
+      "title": "UserInvite",
+      "description": "Hồ sơ phân quyền được Admin khởi tạo trước cho nhân sự đăng nhập lần đầu",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager"] },
+        "staffCode": { "type": "string", "maxLength": 32 },
+        "department": { "type": "string", "maxLength": 100 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "staffCode", "department", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Medicine": {
+      "title": "Medicine",
+      "description": "Thông tin thuốc và tồn kho tại kho dược Bệnh viện An Lão",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "activeIngredient": { "type": "string", "maxLength": 140 },
+        "concentration": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "stockQuantity": { "type": "number" },
+        "minThreshold": { "type": "number" },
+        "expiryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "manufacturer": { "type": "string", "maxLength": 120 },
+        "batchNumber": { "type": "string", "maxLength": 60 },
+        "location": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "name", "activeIngredient", "concentration", "unit", "category", "stockQuantity", "minThreshold", "expiryDate", "manufacturer", "batchNumber", "location", "description", "isActive", "isDemo", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Lịch sử nhập/xuất/cấp phát biến động tồn kho thuốc",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicineId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "medicineCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "medicineName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["import", "export", "dispense", "adjustment"] },
+        "quantityChange": { "type": "number" },
+        "previousStock": { "type": "number" },
+        "newStock": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "medicineId", "medicineCode", "medicineName", "type", "quantityChange", "previousStock", "newStock", "referenceId", "note", "actorId", "actorName", "isDemo", "createdAt"]
+    },
+    "Prescription": {
+      "title": "Prescription",
+      "description": "Đơn thuốc điện tử nội bộ bệnh viện",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "lookupCode": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "patientCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "patientDob": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "patientGender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "patientPhone": { "type": "string", "maxLength": 24 },
+        "diagnosis": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "doctorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "doctorCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "doctorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "prescribedAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["pending", "processing", "dispensed", "cancelled"] },
+        "itemCount": { "type": "number" },
+        "totalQuantity": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "acceptedBy": { "type": "string", "maxLength": 128 },
+        "acceptedByName": { "type": "string", "maxLength": 100 },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "dispensedBy": { "type": "string", "maxLength": 128 },
+        "dispensedByName": { "type": "string", "maxLength": 100 },
+        "dispensedAt": { "type": "string", "format": "date-time" },
+        "pharmacistNote": { "type": "string", "maxLength": 500 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "lookupCode", "patientCode", "patientName", "patientDob", "patientGender", "patientPhone", "diagnosis", "doctorId", "doctorCode", "doctorName", "department", "prescribedAt", "status", "itemCount", "totalQuantity", "notes", "acceptedBy", "acceptedByName", "dispensedBy", "dispensedByName", "pharmacistNote", "isDemo", "createdAt", "updatedAt"]
+    },
+    "PrescriptionItem": {
+      "title": "PrescriptionItem",
+      "description": "Chi tiết từng thuốc trong đơn thuốc, liên kết qua prescriptionId",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prescriptionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "medicineId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicineCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "medicineName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "concentration": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "dosage": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "frequency": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "quantity": { "type": "number" },
+        "dispensedQuantity": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prescriptionId", "doctorId", "medicineId", "medicineCode", "medicineName", "concentration", "unit", "dosage", "frequency", "quantity", "dispensedQuantity", "note", "isDemo", "createdAt", "updatedAt"]
+    },
+    "Dispense": {
+      "title": "Dispense",
+      "description": "Phiếu xác nhận cấp phát thuốc của nhân viên dược",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prescriptionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prescriptionCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "doctorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "patientCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "pharmacistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "pharmacistName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "itemCount": { "type": "number" },
+        "totalPrescribedQty": { "type": "number" },
+        "totalDispensedQty": { "type": "number" },
+        "note": { "type": "string", "maxLength": 500 },
+        "dispensedAt": { "type": "string", "format": "date-time" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prescriptionId", "prescriptionCode", "doctorId", "patientCode", "patientName", "department", "pharmacistId", "pharmacistName", "itemCount", "totalPrescribedQty", "totalDispensedQty", "note", "dispensedAt", "isDemo", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Nhật ký kiểm toán bất biến cho mọi thao tác quan trọng trong hệ thống",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetType": { "type": "string", "enum": ["auth", "prescription", "medicine", "dispense", "user", "system"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorName", "actorRole", "action", "targetType", "targetId", "details", "isDemo", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Hồ sơ nhân sự nội bộ bệnh viện (cô lập PII theo chủ sở hữu và Admin)"
+    },
+    "/userInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/UserInvite" },
+      "description": "Danh sách phân quyền khởi tạo trước bởi Admin"
+    },
+    "/medicines/{medicineId}": {
+      "schema": { "$ref": "#/entities/Medicine" },
+      "description": "Danh mục thuốc và tồn kho hiện tại"
+    },
+    "/medicines/{medicineId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Sổ cái biến động nhập/xuất/cấp phát tồn kho theo từng thuốc"
+    },
+    "/prescriptions/{prescriptionId}": {
+      "schema": { "$ref": "#/entities/Prescription" },
+      "description": "Danh sách đơn thuốc điện tử"
+    },
+    "/prescriptionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/PrescriptionItem" },
+      "description": "Chi tiết dòng thuốc thuộc đơn thuốc"
+    },
+    "/dispenses/{dispenseId}": {
+      "schema": { "$ref": "#/entities/Dispense" },
+      "description": "Phiếu ghi nhận cấp phát thuốc hoàn tất"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Nhật ký hoạt động hệ thống chỉ Admin được xem và bất biến"
+    }
+  }
+}
