@@ -14,7 +14,7 @@
         "staffCode": { "type": "string", "maxLength": 32 },
         "department": { "type": "string", "maxLength": 100 },
         "phone": { "type": "string", "maxLength": 24 },
-        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "avatarUrl": { "type": "string", "maxLength": 120000 },
         "isActive": { "type": "boolean" },
         "isDemo": { "type": "boolean" },
         "notificationsEnabled": { "type": "boolean" },

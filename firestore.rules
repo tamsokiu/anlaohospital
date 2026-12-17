@@ -111,6 +111,14 @@ service cloud.firestore {
       return role in ['admin', 'doctor', 'pharmacist', 'manager', 'receptionist', 'pending'];
     }
 
+    function isValidAvatarUrl(url) {
+      return url is string && (
+        url == ''
+        || (url.size() <= 500 && url.matches('^(https?://|/).+'))
+        || (url.size() <= 120000 && url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
     function isValidUser(data, userId) {
       return data.keys().hasAll([
         'uid', 'email', 'displayName', 'role'
@@ -128,7 +136,7 @@ service cloud.firestore {
       && (!('staffCode' in data) || (data.staffCode is string && data.staffCode.size() <= 32))
       && (!('department' in data) || (data.department is string && data.department.size() <= 100))
       && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
-      && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+      && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
       && (!('isActive' in data) || data.isActive is bool)
       && (!('isDemo' in data) || data.isDemo is bool)
       && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)

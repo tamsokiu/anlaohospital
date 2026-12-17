@@ -325,17 +325,22 @@ export async function updateOwnProfile(
     phone: string;
     department: string;
     notificationsEnabled: boolean;
+    avatarUrl?: string;
   }
 ): Promise<void> {
   const path = `users/${user.uid}`;
   try {
-    await updateDoc(doc(db, 'users', user.uid), {
+    const payload: Record<string, unknown> = {
       displayName: clampString(updates.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       phone: clampString(updates.phone, BLUEPRINT_LIMITS.PHONE_MAX),
       department: clampString(updates.department, BLUEPRINT_LIMITS.DEPARTMENT_MAX),
       notificationsEnabled: Boolean(updates.notificationsEnabled),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.avatarUrl !== undefined) {
+      payload.avatarUrl = clampString(updates.avatarUrl, BLUEPRINT_LIMITS.AVATAR_URL_MAX);
+    }
+    await updateDoc(doc(db, 'users', user.uid), payload);
     await createAuditLog({
       actorId: user.uid,
       actorName: updates.displayName,
@@ -345,6 +350,28 @@ export async function updateOwnProfile(
       targetId: user.uid,
       details: 'Cập nhật thông tin hồ sơ cá nhân',
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateOwnAvatar(user: HospitalUser, avatarUrl: string): Promise<void> {
+  const path = `users/${user.uid}`;
+  const cleanUrl = clampString(avatarUrl, BLUEPRINT_LIMITS.AVATAR_URL_MAX);
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      avatarUrl: cleanUrl,
+      updatedAt: serverTimestamp(),
+    });
+    await createAuditLog({
+      actorId: user.uid,
+      actorName: user.displayName,
+      actorRole: user.role,
+      action: 'UPDATE_AVATAR',
+      targetType: 'user',
+      targetId: user.uid,
+      details: cleanUrl ? 'Cập nhật ảnh đại diện cá nhân' : 'Khôi phục ảnh đại diện mặc định',
+    }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

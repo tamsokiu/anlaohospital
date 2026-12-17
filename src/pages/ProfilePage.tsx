@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
+import { AvatarUploader } from '../components/AvatarUploader';
 import { AccountStatusText } from '../components/StatusText';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
-import { updateOwnProfile } from '../services/authService';
+import { updateOwnAvatar, updateOwnProfile } from '../services/authService';
 import { HOSPITAL_DEPARTMENTS, ROLE_LABELS } from '../types';
 import { formatDateTime } from '../utils/format';
 
@@ -19,8 +20,31 @@ export const ProfilePage: React.FC = () => {
     profile?.notificationsEnabled ?? true
   );
   const [saving, setSaving] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+
+  useEffect(() => {
+    if (!profile) return;
+    setDisplayName(profile.displayName);
+    setPhone(profile.phone);
+    setDepartment(profile.department);
+    setNotificationsEnabled(profile.notificationsEnabled);
+  }, [profile]);
 
   if (!profile) return null;
+
+  const handleAvatarChange = async (nextAvatarUrl: string) => {
+    setSavingAvatar(true);
+    try {
+      await updateOwnAvatar(profile, nextAvatarUrl);
+      toast.success(
+        nextAvatarUrl ? 'Đã cập nhật ảnh đại diện' : 'Đã khôi phục ảnh đại diện mặc định'
+      );
+    } catch (err) {
+      toast.error('Cập nhật ảnh đại diện thất bại', extractFriendlyFirebaseError(err));
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,18 +73,13 @@ export const ProfilePage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Hồ sơ cá nhân</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Thông tin nhân sự và cấu hình liên hệ nội bộ Bệnh viện Đa khoa Quốc tế An Lão.
+          Quản lý ảnh đại diện, thông tin nhân sự và cấu hình liên hệ nội bộ Bệnh viện Đa khoa Quốc tế An Lão.
         </p>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center gap-5">
-        <img
-          src={profile.avatarUrl || '/src/assets/images/avatar_medical_staff_1797348745516.jpg'}
-          alt={profile.displayName}
-          referrerPolicy="no-referrer"
-          className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0"
-        />
-        <div className="space-y-1">
+      {/* Identity & Avatar Section */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="space-y-1 pb-4 border-b border-slate-100">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-lg font-bold text-slate-900">{profile.displayName}</h2>
             <AccountStatusText
@@ -72,8 +91,19 @@ export const ProfilePage: React.FC = () => {
           </div>
           <p className="text-sm text-sky-700 font-semibold">{ROLE_LABELS[profile.role]}</p>
           <p className="text-xs text-slate-500 font-mono-tabular">
-            {profile.email} · Mã NV: {profile.staffCode} · Tham gia: {formatDateTime(profile.createdAt)}
+            {profile.email} · Mã NV: {profile.staffCode || '—'} · Tham gia:{' '}
+            {formatDateTime(profile.createdAt)}
           </p>
+        </div>
+
+        <div>
+          <h3 className="text-xs font-semibold text-slate-700 mb-3">Ảnh đại diện tài khoản</h3>
+          <AvatarUploader
+            value={profile.avatarUrl || ''}
+            displayName={profile.displayName}
+            onChange={handleAvatarChange}
+            saving={savingAvatar}
+          />
         </div>
       </div>
 

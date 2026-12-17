@@ -15,6 +15,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { AvatarUploader, UserAvatar } from '../components/AvatarUploader';
 import { DataTablePagination } from '../components/DataTablePagination';
 import { EmptyState } from '../components/EmptyState';
 import { TableSkeleton } from '../components/LoadingSpinner';
@@ -97,6 +98,7 @@ export const UserManagementPage: React.FC = () => {
   const [editCode, setEditCode] = useState('');
   const [editDept, setEditDept] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editAvatarUrl, setEditAvatarUrl] = useState('');
   const [editActive, setEditActive] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -215,6 +217,7 @@ export const UserManagementPage: React.FC = () => {
     setEditCode(u.staffCode);
     setEditDept(u.department);
     setEditPhone(u.phone);
+    setEditAvatarUrl(u.avatarUrl || '');
     setEditActive(u.isActive);
   };
 
@@ -238,6 +241,7 @@ export const UserManagementPage: React.FC = () => {
         department: editDept,
         phone: editPhone,
         isActive: editActive,
+        avatarUrl: editAvatarUrl,
       });
       toast.success('Đã cập nhật tài khoản', editingUser.email);
       setEditingUser(null);
@@ -486,8 +490,17 @@ export const UserManagementPage: React.FC = () => {
                 {paginated.map((u) => (
                   <tr key={u.uid} className="hover:bg-slate-50/75">
                     <td className="py-3 px-4">
-                      <div className="font-semibold text-slate-900">{u.displayName}</div>
-                      <div className="text-xs text-slate-500">{u.email}</div>
+                      <div className="flex items-center gap-3">
+                        <UserAvatar
+                          src={u.avatarUrl}
+                          name={u.displayName}
+                          sizeClassName="w-9 h-9"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">{u.displayName}</div>
+                          <div className="text-xs text-slate-500 truncate">{u.email}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-mono-tabular text-xs font-semibold text-slate-800">
@@ -776,8 +789,8 @@ export const UserManagementPage: React.FC = () => {
 
       {/* Edit User Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
-          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-md w-full p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-md w-full p-6 my-8">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h2 className="text-base font-bold text-slate-900">Chỉnh sửa & Phân quyền tài khoản</h2>
               <button type="button" onClick={() => setEditingUser(null)} className="text-slate-400">
@@ -785,6 +798,16 @@ export const UserManagementPage: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSaveEdit} className="mt-4 space-y-3.5">
+              <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200">
+                <p className="text-xs font-semibold text-slate-700 mb-2">Ảnh đại diện</p>
+                <AvatarUploader
+                  value={editAvatarUrl}
+                  displayName={editName || editingUser.displayName}
+                  onChange={(url) => setEditAvatarUrl(url)}
+                  saving={savingEdit}
+                  compact
+                />
+              </div>
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
                 <div className="truncate">
                   Email: <strong className="text-slate-800">{editingUser.email}</strong>

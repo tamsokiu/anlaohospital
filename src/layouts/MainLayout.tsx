@@ -26,6 +26,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { UserAvatar } from '../components/AvatarUploader';
 import { useAuth } from '../contexts/AuthContext';
 import { useHospitalData } from '../hooks/useHospitalData';
 import { subscribeAppointmentsForScope } from '../services/appointmentService';
@@ -280,7 +281,7 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
     return { rx, med };
   }, [quickQuery, prescriptions, medicines]);
 
-  const avatarSrc = profile?.avatarUrl || '/src/assets/images/avatar_medical_staff_1797348745516.jpg';
+  const avatarSrc = profile?.avatarUrl || '';
 
   const SidebarContent = () => (
     <div className="flex flex-col h-full bg-white border-r border-slate-200 select-none">
@@ -575,11 +576,10 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
                 }}
                 className="flex items-center gap-2.5 py-1 pl-1 pr-2 rounded-lg hover:bg-slate-100 transition-colors"
               >
-                <img
+                <UserAvatar
                   src={avatarSrc}
-                  alt={profile?.displayName ?? 'Nhân viên'}
-                  referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                  name={profile?.displayName ?? 'Nhân viên'}
+                  sizeClassName="w-8 h-8"
                 />
                 <div className="hidden sm:block text-left min-w-0 max-w-[160px]">
                   <p className="text-xs font-bold text-slate-900 truncate">
@@ -593,13 +593,20 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50">
-                  <div className="px-4 py-2.5 border-b border-slate-100">
-                    <p className="text-xs font-bold text-slate-900 truncate">{profile?.displayName}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{profile?.email}</p>
-                    <p className="text-[11px] text-sky-700 font-medium mt-0.5">
-                      {profile?.department} · {profile?.staffCode}
-                    </p>
+                <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50">
+                  <div className="px-4 py-2.5 border-b border-slate-100 flex items-center gap-3">
+                    <UserAvatar
+                      src={avatarSrc}
+                      name={profile?.displayName ?? 'Nhân viên'}
+                      sizeClassName="w-10 h-10"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{profile?.displayName}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{profile?.email}</p>
+                      <p className="text-[11px] text-sky-700 font-medium mt-0.5 truncate">
+                        {profile?.department} · {profile?.staffCode}
+                      </p>
+                    </div>
                   </div>
                   <Link
                     to="/profile"

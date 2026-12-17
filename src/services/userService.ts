@@ -241,6 +241,7 @@ export async function updateUserByAdmin(
     department: string;
     phone: string;
     isActive: boolean;
+    avatarUrl?: string;
   }
 ): Promise<void> {
   const path = `users/${targetUid}`;
@@ -250,7 +251,7 @@ export async function updateUserByAdmin(
   const nextStatus = nextBlocked ? 'blocked' : isPending ? 'pending' : 'active';
 
   try {
-    await updateDoc(doc(db, 'users', targetUid), {
+    const payload: Record<string, unknown> = {
       displayName: clampString(updates.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       role: updates.role,
       status: nextStatus,
@@ -260,7 +261,11 @@ export async function updateUserByAdmin(
       phone: clampString(updates.phone, BLUEPRINT_LIMITS.PHONE_MAX),
       isActive: nextActive,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.avatarUrl !== undefined) {
+      payload.avatarUrl = clampString(updates.avatarUrl, BLUEPRINT_LIMITS.AVATAR_URL_MAX);
+    }
+    await updateDoc(doc(db, 'users', targetUid), payload);
 
     if (updates.role !== 'pending') {
       await syncUserClaimsServerSide({
@@ -475,7 +480,7 @@ export async function transferUserLoginEmailByAdmin(
       staffCode: clampString(targetUser.staffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
       department: clampString(targetUser.department, BLUEPRINT_LIMITS.DEPARTMENT_MAX),
       phone: clampString(targetUser.phone || '', BLUEPRINT_LIMITS.PHONE_MAX),
-      avatarUrl: clampString(targetUser.avatarUrl || '', 500),
+      avatarUrl: clampString(targetUser.avatarUrl || '', BLUEPRINT_LIMITS.AVATAR_URL_MAX),
       isActive: true,
       isDemo: false,
       notificationsEnabled: targetUser.notificationsEnabled ?? true,
