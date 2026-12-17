@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Timestamp } from 'firebase/firestore';
 import {
   AlertCircle,
@@ -26,6 +26,11 @@ import {
 } from 'lucide-react';
 import { PrescriptionPrintView } from '../components/PrescriptionPrintView';
 import {
+  isValidVNPhone,
+  normalizeLookupCode,
+  normalizePhoneVN,
+} from '../services/patientLookupIndexSync';
+import {
   getPatientPrescriptionBySession,
   lookupPatientPrescription,
   PatientLookupApiError,
@@ -36,6 +41,7 @@ import {
 } from '../services/patientLookupService';
 import type { Prescription, PrescriptionItem, PrescriptionStatus } from '../types';
 import { formatDateOnly, formatDateTime } from '../utils/format';
+import { PRESCRIPTION_TYPE_META } from '../utils/prescriptionClassification';
 import { exportPrescriptionElementToPdf } from '../utils/prescriptionPdf';
 
 const PATIENT_STATUS_META: Record<
@@ -142,6 +148,8 @@ function toPrintablePrescription(p: PatientLookupPrescription, lookupCodeUsed: s
     followUpAdvice: p.followUpAdvice || '',
     purchaseDeadline: p.purchaseDeadline || '',
     contactPhone: p.contactPhone || p.facilityPhone || '',
+    treatmentBatch: p.treatmentBatch || '',
+    batchDateRange: p.batchDateRange || '',
     acceptedBy: '',
     acceptedByName: p.acceptedByName || '',
     dispensedBy: '',
@@ -180,7 +188,9 @@ function toPrintableItems(items: PatientLookupItem[], prescriptionId: string): P
 }
 
 export const PatientLookupPage: React.FC = () => {
-  const [lookupCode, setLookupCode] = useState('');
+  const [searchParams] = useSearchParams();
+  const initialCode = searchParams.get('code') || '';
+  const [lookupCode, setLookupCode] = useState(initialCode);
   const [phoneNumber, setPhoneNumber] = useState('');
   const [honeypot, setHoneypot] = useState('');
 
@@ -227,7 +237,7 @@ export const PatientLookupPage: React.FC = () => {
 
   const printableData = useMemo(() => {
     if (!result) return null;
-    const rx = toPrintablePrescription(result.prescription, lookupCode.trim().toUpperCase());
+    const rx = toPrintablePrescription(result.prescription, normalizeLookupCode(lookupCode));
     const items = toPrintableItems(result.items, rx.id);
     return { rx, items };
   }, [result, lookupCode]);
@@ -237,8 +247,9 @@ export const PatientLookupPage: React.FC = () => {
     setError(null);
     setInfoMessage(null);
 
-    const cleanCode = lookupCode.trim().toUpperCase();
+    const cleanCode = normalizeLookupCode(lookupCode);
     const cleanPhone = phoneNumber.trim();
+    const normalizedPhone = normalizePhoneVN(cleanPhone);
 
     if (!cleanCode) {
       setError('Vui lòng nhập Mã tra cứu đơn thuốc.');
@@ -258,12 +269,16 @@ export const PatientLookupPage: React.FC = () => {
       setError('Vui lòng nhập Số điện thoại đã đăng ký trong đơn thuốc.');
       return;
     }
+    if (!isValidVNPhone(normalizedPhone)) {
+      setError('Số điện thoại không hợp lệ. Vui lòng nhập số điện thoại Việt Nam gồm 10–11 chữ số.');
+      return;
+    }
 
     setLoading(true);
     try {
       const data = await lookupPatientPrescription({
         lookupCode: cleanCode,
-        phoneNumber: cleanPhone,
+        phoneNumber: normalizedPhone,
         website: honeypot,
       });
       setResult(data);
@@ -439,7 +454,7 @@ export const PatientLookupPage: React.FC = () => {
                         autoComplete="off"
                         value={lookupCode}
                         onChange={(e) => setLookupCode(e.target.value)}
-                        placeholder="VD: DEMO0101 hoặc 00000-DEMO001-C"
+                        placeholder="VD: AB12CD34 hoặc 00000-XXXXXXX-C"
                         className="w-full pl-10 pr-4 py-3 text-sm sm:text-base font-mono-tabular uppercase border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/25 focus:border-sky-600"
                       />
                     </div>
@@ -461,7 +476,7 @@ export const PatientLookupPage: React.FC = () => {
                         autoComplete="tel"
                         value={phoneNumber}
                         onChange={(e) => setPhoneNumber(e.target.value)}
-                        placeholder="VD: 0912000001"
+                        placeholder="VD: 09xx xxx xxx"
                         className="w-full pl-10 pr-4 py-3 text-sm sm:text-base font-mono-tabular border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/25 focus:border-sky-600"
                       />
                     </div>
@@ -683,8 +698,17 @@ export const PatientLookupPage: React.FC = () => {
                 <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
                   <div>
                     <dt className="text-xs text-slate-500">Mã đơn thuốc</dt>
-                    <dd className="font-mono-tabular font-bold text-sky-800 mt-0.5">
-                      {result.prescription.code}
+                    <dd className="flex flex-wrap items-center gap-2 mt-0.5">
+                      <span className="font-mono-tabular font-bold text-sky-800">
+                        {result.prescription.code}
+                      </span>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                          PRESCRIPTION_TYPE_META[result.prescription.prescriptionType || 'C'].badgeClass
+                        }`}
+                      >
+                        {PRESCRIPTION_TYPE_META[result.prescription.prescriptionType || 'C'].shortLabel}
+                      </span>
                     </dd>
                   </div>
                   <div>
@@ -896,7 +920,8 @@ export const PatientLookupPage: React.FC = () => {
             <div className="no-print max-w-[210mm] mx-auto mb-3 bg-white rounded-xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
               <div>
                 <p className="text-sm font-bold text-slate-900">
-                  Đơn thuốc A4 – Phụ lục I (Thông tư 26/2025/TT-BYT)
+                  {PRESCRIPTION_TYPE_META[printableData.rx.prescriptionType || 'C'].officialHeader} –{' '}
+                  {PRESCRIPTION_TYPE_META[printableData.rx.prescriptionType || 'C'].appendixLabel}
                 </p>
                 <p className="text-xs text-slate-500 font-mono-tabular">
                   Mã đơn: {printableData.rx.code}

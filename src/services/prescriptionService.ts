@@ -360,8 +360,8 @@ export async function createPrescription(
       await batch.commit();
     }
 
-    // Non-blocking mirror sync for patient lookup portal
-    void syncPrescriptionLookupIndex(
+    // Synchronize mirror index before returning so the prescription is immediately searchable on /tra-cuu-don-thuoc
+    await syncPrescriptionLookupIndex(
       {
         ...rxPayload,
         prescribedAt: new Date(),
@@ -452,7 +452,7 @@ export async function updatePendingPrescription(
       await createBatch.commit();
     }
 
-    void syncPrescriptionLookupIndexById(prescriptionId);
+    await syncPrescriptionLookupIndexById(prescriptionId);
 
     await createAuditLog({
       actorId: actor.uid,
@@ -515,7 +515,7 @@ export async function acceptPrescription(
       });
     });
 
-    void syncPrescriptionLookupIndexById(prescription.id);
+    await syncPrescriptionLookupIndexById(prescription.id);
 
     await createAuditLog({
       actorId: pharmacist.uid,
@@ -596,7 +596,7 @@ export async function cancelPrescription(
       tx.update(rxRef, payload);
     });
 
-    void syncPrescriptionLookupIndexById(prescription.id);
+    await syncPrescriptionLookupIndexById(prescription.id);
 
     await createAuditLog({
       actorId: actor.uid,
@@ -912,7 +912,7 @@ export async function dispensePrescriptionTransaction(
       await batch.commit();
     }
 
-    void syncPrescriptionLookupIndexById(prescriptionId);
+    await syncPrescriptionLookupIndexById(prescriptionId);
 
     try {
       await createAuditLog({

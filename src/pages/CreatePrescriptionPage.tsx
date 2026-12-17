@@ -39,6 +39,7 @@ import {
   DEFAULT_HOSPITAL_CONFIG,
   subscribeHospitalConfig,
 } from '../services/hospitalConfigService';
+import { isValidVNPhone, normalizePhoneVN } from '../services/patientLookupIndexSync';
 import { createPatientRecord, subscribePatients } from '../services/patientService';
 import {
   createPrescription,
@@ -313,9 +314,7 @@ export const CreatePrescriptionPage: React.FC = () => {
     setPatientAddress(p.address || '');
     setPatientPhone(p.phone || '');
     setGuardianName(p.guardianName || '');
-    if (!contactPhone) {
-      setContactPhone(p.phone || hospitalConfig.facilityPhone || '');
-    }
+    setContactPhone(p.phone || hospitalConfig.facilityPhone || '');
   };
 
   const applyForwardedAppointment = (apt: Appointment, patientList: Patient[]) => {
@@ -1142,6 +1141,15 @@ export const CreatePrescriptionPage: React.FC = () => {
                   placeholder="09xx xxx xxx"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-tabular focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
                 />
+                {patientPhone.trim() && !isValidVNPhone(normalizePhoneVN(patientPhone)) ? (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Nên nhập đủ 10–11 chữ số (VD: 0912345678) để bệnh nhân có thể tra cứu đơn thuốc trực tuyến.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Dùng cùng Mã tra cứu / Mã đơn thuốc để bệnh nhân tra cứu trên cổng Tra cứu đơn thuốc.
+                  </p>
+                )}
               </div>
 
               <div>

@@ -4,23 +4,39 @@ import {
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
 import type { Prescription, PrescriptionItem, StaffRole } from '../types';
 import { BLUEPRINT_LIMITS, clampString } from '../utils/validation';
 
+export const LOOKUP_INDEX_VERSION = 3;
+
+export function normalizeLookupCode(raw: string): string {
+  return (raw || '')
+    .replace(/[\u200B-\u200D\uFEFF\s]+/g, '')
+    .replace(/[–—−_]/g, '-')
+    .toUpperCase();
+}
+
 export function normalizePhoneVN(raw: string): string {
-  const digits = (raw || '').replace(/[\s().-]/g, '');
-  if (digits.startsWith('+84')) {
-    return `0${digits.slice(3)}`;
+  const cleaned = (raw || '').replace(/[^\d+]/g, '');
+  if (cleaned.startsWith('+84')) {
+    return `0${cleaned.slice(3).replace(/\D/g, '')}`;
   }
-  if (digits.startsWith('84') && digits.length >= 10) {
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.startsWith('0084') && digits.length >= 12) {
+    return `0${digits.slice(4)}`;
+  }
+  if (digits.startsWith('84') && digits.length >= 11) {
     return `0${digits.slice(2)}`;
+  }
+  if (/^[35789]\d{8}$/.test(digits)) {
+    return `0${digits}`;
   }
   return digits;
 }
@@ -41,7 +57,7 @@ export function normalizeDobIso(raw: string): string {
   return '';
 }
 
-async function sha256HexBrowser(input: string): Promise<string> {
+export async function sha256HexBrowser(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest))
@@ -50,32 +66,71 @@ async function sha256HexBrowser(input: string): Promise<string> {
 }
 
 export interface LookupHashSource {
-  lookupCode: string;
-  code: string;
+  lookupCode?: string;
+  code?: string;
   patientPhone?: string;
   contactPhone?: string;
 }
 
-export async function computePatientLookupHashes(source: LookupHashSource): Promise<string[]> {
+export function getRegisteredLookupPhones(source: Pick<LookupHashSource, 'patientPhone' | 'contactPhone'>): string[] {
   const phones = new Set<string>();
   const p1 = normalizePhoneVN(source.patientPhone || '');
   const p2 = normalizePhoneVN(source.contactPhone || '');
   if (isValidVNPhone(p1)) phones.add(p1);
   if (isValidVNPhone(p2)) phones.add(p2);
+  return Array.from(phones);
+}
 
-  if (phones.size === 0) return [];
+export async function computePatientLookupHashes(source: LookupHashSource): Promise<string[]> {
+  const phones = getRegisteredLookupPhones(source);
+  if (phones.length === 0) return [];
 
-  const cleanLookup = (source.lookupCode || '').trim().toUpperCase();
-  const cleanCode = (source.code || '').trim().toUpperCase();
+  const cleanLookup = normalizeLookupCode(source.lookupCode || '');
+  const cleanCode = normalizeLookupCode(source.code || '');
+  const cleanCodeNoDash = cleanCode.replace(/-/g, '');
   const hashes = new Set<string>();
 
   for (const phone of phones) {
     if (cleanLookup && !cleanLookup.startsWith('BN-')) {
       hashes.add(await sha256HexBrowser(`ALH_LOOKUP_V2|${cleanLookup}|${phone}`));
+      const lookupNoDash = cleanLookup.replace(/-/g, '');
+      if (lookupNoDash && lookupNoDash !== cleanLookup) {
+        hashes.add(await sha256HexBrowser(`ALH_LOOKUP_V2|${lookupNoDash}|${phone}`));
+      }
     }
     if (cleanCode && !cleanCode.startsWith('BN-')) {
       hashes.add(await sha256HexBrowser(`ALH_CODE_V2|${cleanCode}|${phone}`));
+      if (cleanCodeNoDash && cleanCodeNoDash !== cleanCode) {
+        hashes.add(await sha256HexBrowser(`ALH_CODE_V2|${cleanCodeNoDash}|${phone}`));
+      }
     }
+  }
+
+  return Array.from(hashes);
+}
+
+export async function computeQueryCandidateHashesBrowser(
+  rawCode: string,
+  rawPhone: string
+): Promise<string[]> {
+  const cleanCode = normalizeLookupCode(rawCode);
+  const normalizedPhone = normalizePhoneVN(rawPhone);
+  if (!cleanCode || !isValidVNPhone(normalizedPhone)) return [];
+
+  const hashes = new Set<string>();
+  hashes.add(await sha256HexBrowser(`ALH_LOOKUP_V2|${cleanCode}|${normalizedPhone}`));
+  hashes.add(await sha256HexBrowser(`ALH_CODE_V2|${cleanCode}|${normalizedPhone}`));
+
+  const noDash = cleanCode.replace(/-/g, '');
+  if (noDash && noDash !== cleanCode) {
+    hashes.add(await sha256HexBrowser(`ALH_CODE_V2|${noDash}|${normalizedPhone}`));
+    hashes.add(await sha256HexBrowser(`ALH_LOOKUP_V2|${noDash}|${normalizedPhone}`));
+  }
+
+  // Reconstruct MOH hyphenated prescription code format (XXXXX-YYYYYYY-[CNH]) when dashes omitted
+  if (!cleanCode.includes('-') && /^[A-Z0-9]{12}[CNH]$/.test(cleanCode)) {
+    const hyphenated = `${cleanCode.slice(0, 5)}-${cleanCode.slice(5, 12)}-${cleanCode.slice(12)}`;
+    hashes.add(await sha256HexBrowser(`ALH_CODE_V2|${hyphenated}|${normalizedPhone}`));
   }
 
   return Array.from(hashes);
@@ -183,8 +238,10 @@ export function buildPatientLookupIndexPayload(
 
   return {
     id: lookupHash,
+    indexVersion: LOOKUP_INDEX_VERSION,
     prescriptionId: rx.id,
     code: clampString(rx.code, 40),
+    lookupCode: clampString(rx.lookupCode || '', 40),
     prescriptionType: rx.prescriptionType || 'C',
     facilityCode: clampString(rx.facilityCode || '', BLUEPRINT_LIMITS.FACILITY_CODE_MAX),
     facilityName:
@@ -222,7 +279,7 @@ export function buildPatientLookupIndexPayload(
     followUpAdvice: clampString(rx.followUpAdvice || '', BLUEPRINT_LIMITS.FOLLOW_UP_MAX),
     purchaseDeadline: clampString(rx.purchaseDeadline || '', BLUEPRINT_LIMITS.PURCHASE_DEADLINE_MAX),
     contactPhone: clampString(
-      rx.contactPhone || rx.patientPhone || rx.facilityPhone || '',
+      rx.patientPhone || rx.contactPhone || rx.facilityPhone || '',
       BLUEPRINT_LIMITS.PHONE_MAX
     ),
     treatmentBatch: clampString(rx.treatmentBatch || '', BLUEPRINT_LIMITS.TREATMENT_BATCH_MAX),
@@ -236,10 +293,16 @@ export function buildPatientLookupIndexPayload(
   };
 }
 
+export interface LookupSyncResult {
+  synced: boolean;
+  hashCount: number;
+  error?: string;
+}
+
 export async function syncPrescriptionLookupIndex(
   rx: LookupIndexRxShape,
   items: LookupIndexItemShape[]
-): Promise<void> {
+): Promise<LookupSyncResult> {
   try {
     const hashes = await computePatientLookupHashes({
       lookupCode: rx.lookupCode,
@@ -247,23 +310,33 @@ export async function syncPrescriptionLookupIndex(
       patientPhone: rx.patientPhone,
       contactPhone: rx.contactPhone,
     });
-    if (hashes.length === 0) return;
+    if (hashes.length === 0) {
+      return { synced: false, hashCount: 0, error: 'Đơn thuốc chưa có số điện thoại hợp lệ.' };
+    }
 
     await Promise.all(
       hashes.map((h) =>
         setDoc(doc(db, 'patientLookupIndex', h), buildPatientLookupIndexPayload(h, rx, items))
       )
     );
-  } catch {
-    // Non-blocking mirror sync
+    return { synced: true, hashCount: hashes.length };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[PatientLookupIndexSync] Failed to sync lookup index:', rx.id, message);
+    return { synced: false, hashCount: 0, error: message };
   }
 }
 
-export async function syncPrescriptionLookupIndexById(prescriptionId: string): Promise<void> {
+export async function syncPrescriptionLookupIndexById(
+  prescriptionId: string
+): Promise<LookupSyncResult> {
   try {
     const rxSnap = await getDoc(doc(db, 'prescriptions', prescriptionId));
-    if (!rxSnap.exists()) return;
-    const rx = rxSnap.data() as Prescription;
+    if (!rxSnap.exists()) {
+      return { synced: false, hashCount: 0, error: 'Không tìm thấy đơn thuốc.' };
+    }
+    const rawRx = rxSnap.data() as Prescription;
+    const rx: Prescription = { ...rawRx, id: rawRx.id || rxSnap.id };
     const currentUid = auth.currentUser?.uid;
     const itemsQuery =
       currentUid && currentUid === rx.doctorId
@@ -280,17 +353,19 @@ export async function syncPrescriptionLookupIndexById(prescriptionId: string): P
           );
     const itemsSnap = await getDocs(itemsQuery);
     const items = itemsSnap.docs.map((d) => d.data() as PrescriptionItem);
-    await syncPrescriptionLookupIndex(rx, items);
-  } catch {
-    // Non-blocking mirror sync
+    return await syncPrescriptionLookupIndex(rx, items);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[PatientLookupIndexSync] Failed to sync by ID:', prescriptionId, message);
+    return { synced: false, hashCount: 0, error: message };
   }
 }
 
 const syncedStaffSessions = new Set<string>();
 
 /**
- * Guarded one-time background sync per staff login session so any prescriptions created
- * before patientLookupIndex existed are immediately searchable on /tra-cuu-don-thuoc.
+ * Guarded one-time background sync per staff login session so all existing prescriptions
+ * (including older records or updated phone numbers/statuses) are immediately searchable on /tra-cuu-don-thuoc.
  */
 export async function syncExistingPrescriptionsToLookupIndex(
   role: StaffRole,
@@ -304,60 +379,77 @@ export async function syncExistingPrescriptionsToLookupIndex(
   try {
     const rxQuery =
       role === 'doctor'
-        ? query(collection(db, 'prescriptions'), where('doctorId', '==', uid), limit(50))
-        : query(collection(db, 'prescriptions'), limit(60));
+        ? query(collection(db, 'prescriptions'), where('doctorId', '==', uid), limit(150))
+        : query(collection(db, 'prescriptions'), orderBy('createdAt', 'desc'), limit(200));
     const rxSnap = await getDocs(rxQuery);
     if (rxSnap.empty) return;
 
-    let batch = writeBatch(db);
-    let pendingWrites = 0;
-
     for (const rxDoc of rxSnap.docs) {
-      const rx = rxDoc.data() as Prescription;
-      const hashes = await computePatientLookupHashes({
-        lookupCode: rx.lookupCode,
-        code: rx.code,
-        patientPhone: rx.patientPhone,
-        contactPhone: rx.contactPhone,
-      });
-      if (hashes.length === 0) continue;
+      try {
+        const rawRx = rxDoc.data() as Prescription;
+        const rx: Prescription = { ...rawRx, id: rawRx.id || rxDoc.id };
+        const hashes = await computePatientLookupHashes({
+          lookupCode: rx.lookupCode,
+          code: rx.code,
+          patientPhone: rx.patientPhone,
+          contactPhone: rx.contactPhone,
+        });
+        if (hashes.length === 0) continue;
 
-      const primarySnap = await getDoc(doc(db, 'patientLookupIndex', hashes[0]));
-      const needsSync =
-        !primarySnap.exists() || primarySnap.data()?.status !== rx.status;
-      if (!needsSync) continue;
+        const checkHashes = hashes.length > 1 ? [hashes[0], hashes[hashes.length - 1]] : [hashes[0]];
+        const checkSnaps = await Promise.all(
+          checkHashes.map((h) => getDoc(doc(db, 'patientLookupIndex', h)))
+        );
 
-      const itemsQuery =
-        role === 'doctor'
-          ? query(
-              collection(db, 'prescriptionItems'),
-              where('prescriptionId', '==', rx.id),
-              where('doctorId', '==', uid),
-              limit(50)
-            )
-          : query(
-              collection(db, 'prescriptionItems'),
-              where('prescriptionId', '==', rx.id),
-              limit(50)
-            );
-      const itemsSnap = await getDocs(itemsQuery);
-      const items = itemsSnap.docs.map((d) => d.data() as PrescriptionItem);
+        const primaryData = checkSnaps[0].exists() ? checkSnaps[0].data() : null;
+        const allCheckedExist = checkSnaps.every((s) => s.exists());
+        const itemCountMatches =
+          !primaryData ||
+          (Array.isArray(primaryData.items) && primaryData.items.length === (rx.itemCount ?? 0));
 
-      for (const h of hashes) {
-        batch.set(doc(db, 'patientLookupIndex', h), buildPatientLookupIndexPayload(h, rx, items));
-        pendingWrites += 1;
-        if (pendingWrites >= 8) {
-          await batch.commit();
-          batch = writeBatch(db);
-          pendingWrites = 0;
-        }
+        const needsSync =
+          !allCheckedExist ||
+          !primaryData ||
+          primaryData.indexVersion !== LOOKUP_INDEX_VERSION ||
+          primaryData.status !== rx.status ||
+          (primaryData.prescriptionType || 'C') !== (rx.prescriptionType || 'C') ||
+          !itemCountMatches;
+
+        if (!needsSync) continue;
+
+        const itemsQuery =
+          role === 'doctor'
+            ? query(
+                collection(db, 'prescriptionItems'),
+                where('prescriptionId', '==', rx.id),
+                where('doctorId', '==', uid),
+                limit(50)
+              )
+            : query(
+                collection(db, 'prescriptionItems'),
+                where('prescriptionId', '==', rx.id),
+                limit(50)
+              );
+        const itemsSnap = await getDocs(itemsQuery);
+        const items = itemsSnap.docs.map((d) => d.data() as PrescriptionItem);
+
+        await Promise.all(
+          hashes.map((h) =>
+            setDoc(doc(db, 'patientLookupIndex', h), buildPatientLookupIndexPayload(h, rx, items))
+          )
+        );
+      } catch (rxErr) {
+        console.warn(
+          '[PatientLookupIndexSync] Skipped prescription during background sync:',
+          rxDoc.id,
+          rxErr instanceof Error ? rxErr.message : String(rxErr)
+        );
       }
     }
-
-    if (pendingWrites > 0) {
-      await batch.commit();
-    }
-  } catch {
-    // Silent background sync failure does not block staff workflows
+  } catch (err) {
+    console.warn(
+      '[PatientLookupIndexSync] Background sync query error:',
+      err instanceof Error ? err.message : String(err)
+    );
   }
 }

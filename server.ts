@@ -40,11 +40,12 @@ const FIREBASE_API_KEY = firebaseConfig.apiKey;
 const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId || '(default)';
 
 const RATE_WINDOW_MS = 15 * 60 * 1000;
-const IP_LOCKOUT_MS = 10 * 60 * 1000;
+const IP_LOCKOUT_MS = 5 * 60 * 1000;
 const CODE_LOCKOUT_MS = 15 * 60 * 1000;
-const MAX_IP_REQUESTS_PER_WINDOW = 15;
-const MAX_FAILED_ATTEMPTS_BEFORE_LOCK = 5;
-const BURST_MIN_INTERVAL_MS = 700;
+const MAX_IP_REQUESTS_PER_WINDOW = 40;
+const MAX_IP_FAILED_ATTEMPTS_BEFORE_LOCK = 15;
+const MAX_CODE_FAILED_ATTEMPTS_BEFORE_LOCK = 5;
+const BURST_MIN_INTERVAL_MS = 400;
 const SESSION_TTL_MS = 15 * 60 * 1000;
 
 const GENERIC_LOOKUP_ERROR =
@@ -86,13 +87,27 @@ function safeEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function normalizeLookupCode(raw: string): string {
+  return (raw || '')
+    .replace(/[\u200B-\u200D\uFEFF\s]+/g, '')
+    .replace(/[–—−_]/g, '-')
+    .toUpperCase();
+}
+
 function normalizePhoneVN(raw: string): string {
-  const digits = raw.replace(/[\s().-]/g, '');
-  if (digits.startsWith('+84')) {
-    return `0${digits.slice(3)}`;
+  const cleaned = (raw || '').replace(/[^\d+]/g, '');
+  if (cleaned.startsWith('+84')) {
+    return `0${cleaned.slice(3).replace(/\D/g, '')}`;
   }
-  if (digits.startsWith('84') && digits.length >= 10) {
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.startsWith('0084') && digits.length >= 12) {
+    return `0${digits.slice(4)}`;
+  }
+  if (digits.startsWith('84') && digits.length >= 11) {
     return `0${digits.slice(2)}`;
+  }
+  if (/^[35789]\d{8}$/.test(digits)) {
+    return `0${digits}`;
   }
   return digits;
 }
@@ -155,7 +170,8 @@ function getRemainingLockMinutes(map: Map<string, FailureLockBucket>, key: strin
 function recordFailedAttempt(
   map: Map<string, FailureLockBucket>,
   key: string,
-  lockDurationMs: number
+  lockDurationMs: number,
+  maxFailures: number
 ): number {
   const now = Date.now();
   const existing = map.get(key);
@@ -169,7 +185,7 @@ function recordFailedAttempt(
   }
 
   existing.failures += 1;
-  if (existing.failures >= MAX_FAILED_ATTEMPTS_BEFORE_LOCK) {
+  if (existing.failures >= maxFailures) {
     existing.lockedUntilMs = now + lockDurationMs;
     return Math.max(1, Math.ceil(lockDurationMs / 60000));
   }
@@ -184,11 +200,25 @@ async function applyMinDelay(startedAtMs: number, minMs = 180): Promise<void> {
 }
 
 function computeCandidateHashes(codeOrLookupUpper: string, normalizedPhone: string): string[] {
-  const cleanCode = codeOrLookupUpper.trim().toUpperCase();
-  return [
+  const cleanCode = normalizeLookupCode(codeOrLookupUpper);
+  const hashes = new Set<string>([
     sha256Hex(`ALH_LOOKUP_V2|${cleanCode}|${normalizedPhone}`),
     sha256Hex(`ALH_CODE_V2|${cleanCode}|${normalizedPhone}`),
-  ];
+  ]);
+
+  const noDash = cleanCode.replace(/-/g, '');
+  if (noDash && noDash !== cleanCode) {
+    hashes.add(sha256Hex(`ALH_CODE_V2|${noDash}|${normalizedPhone}`));
+    hashes.add(sha256Hex(`ALH_LOOKUP_V2|${noDash}|${normalizedPhone}`));
+  }
+
+  // If user omitted dashes on a standard 13-char MOH prescription code (XXXXXYYYYYYYC/N/H)
+  if (!cleanCode.includes('-') && /^[A-Z0-9]{12}[CNH]$/.test(cleanCode)) {
+    const hyphenated = `${cleanCode.slice(0, 5)}-${cleanCode.slice(5, 12)}-${cleanCode.slice(12)}`;
+    hashes.add(sha256Hex(`ALH_CODE_V2|${hyphenated}|${normalizedPhone}`));
+  }
+
+  return Array.from(hashes);
 }
 
 interface FirestoreRestValue {
@@ -238,7 +268,11 @@ async function fetchLookupIndexDoc(lookupHash: string): Promise<Record<string, u
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${dbSegment}/documents/patientLookupIndex/${lookupHash}?key=${encodeURIComponent(FIREBASE_API_KEY)}`;
 
   const res = await fetch(url, { method: 'GET' });
-  if (res.status === 404 || res.status === 403) {
+  if (res.status === 404) {
+    return null;
+  }
+  if (res.status === 403) {
+    console.warn('[PATIENT_LOOKUP] Firestore REST returned 403 on patientLookupIndex lookup');
     return null;
   }
   if (!res.ok) {
@@ -254,13 +288,13 @@ async function findLookupIndexByCodeAndPhone(
   normalizedPhone: string
 ): Promise<{ hash: string; data: Record<string, unknown> } | null> {
   const candidates = computeCandidateHashes(codeOrLookupUpper, normalizedPhone);
-  for (const hash of candidates) {
-    const docData = await fetchLookupIndexDoc(hash);
-    if (docData) {
-      return { hash, data: docData };
-    }
-  }
-  return null;
+  const results = await Promise.all(
+    candidates.map(async (hash) => {
+      const data = await fetchLookupIndexDoc(hash);
+      return data ? { hash, data } : null;
+    })
+  );
+  return results.find((entry) => entry !== null) ?? null;
 }
 
 function formatMinimizedPayload(docData: Record<string, unknown>) {
@@ -328,6 +362,8 @@ function formatMinimizedPayload(docData: Record<string, unknown>) {
       followUpAdvice: String(docData.followUpAdvice ?? ''),
       purchaseDeadline: String(docData.purchaseDeadline ?? ''),
       contactPhone: maskedContact,
+      treatmentBatch: String(docData.treatmentBatch ?? ''),
+      batchDateRange: String(docData.batchDateRange ?? ''),
       pharmacistNote: String(docData.pharmacistNote ?? ''),
     },
     items,
@@ -630,7 +666,7 @@ async function startServer() {
     const startedAt = Date.now();
     const ipHash = getClientIpHash(req);
     const rawCode =
-      typeof req.body?.lookupCode === 'string' ? req.body.lookupCode.trim().toUpperCase() : '';
+      typeof req.body?.lookupCode === 'string' ? normalizeLookupCode(req.body.lookupCode) : '';
     const rawPhone =
       typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
     const honeypot = typeof req.body?.website === 'string' ? req.body.website.trim() : '';
@@ -640,7 +676,7 @@ async function startServer() {
 
     // 1. Anti-automation header & honeypot guard
     if (req.headers['x-requested-with'] !== 'AnLaoHospitalLookup' || honeypot.length > 0) {
-      recordFailedAttempt(ipFailureLocks, ipHash, IP_LOCKOUT_MS);
+      recordFailedAttempt(ipFailureLocks, ipHash, IP_LOCKOUT_MS, MAX_IP_FAILED_ATTEMPTS_BEFORE_LOCK);
       logLookupEvent({ ipHash, maskedCode, maskedPhone, outcome: 'BLOCKED_BOT' });
       await applyMinDelay(startedAt);
       res.status(403).json({ error: GENERIC_LOOKUP_ERROR });
@@ -723,8 +759,18 @@ async function startServer() {
       const matched = await findLookupIndexByCodeAndPhone(rawCode, normalizedPhone);
 
       if (!matched) {
-        const ipLockedNow = recordFailedAttempt(ipFailureLocks, ipHash, IP_LOCKOUT_MS);
-        const codeLockedNow = recordFailedAttempt(codeFailureLocks, codeKey, CODE_LOCKOUT_MS);
+        const ipLockedNow = recordFailedAttempt(
+          ipFailureLocks,
+          ipHash,
+          IP_LOCKOUT_MS,
+          MAX_IP_FAILED_ATTEMPTS_BEFORE_LOCK
+        );
+        const codeLockedNow = recordFailedAttempt(
+          codeFailureLocks,
+          codeKey,
+          CODE_LOCKOUT_MS,
+          MAX_CODE_FAILED_ATTEMPTS_BEFORE_LOCK
+        );
         logLookupEvent({ ipHash, maskedCode, maskedPhone, outcome: 'FAILED' });
         await applyMinDelay(startedAt);
 

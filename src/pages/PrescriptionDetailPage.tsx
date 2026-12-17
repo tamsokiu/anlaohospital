@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ClipboardCheck, Edit3, FileDown, Printer, XCircle } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ClipboardCheck,
+  Copy,
+  Edit3,
+  ExternalLink,
+  FileDown,
+  KeyRound,
+  Printer,
+  RefreshCw,
+  XCircle,
+} from 'lucide-react';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import {
   PrescriptionPrintView,
@@ -11,6 +23,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../contexts/ConfirmContext';
 import { useToast } from '../contexts/ToastContext';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
+import {
+  getRegisteredLookupPhones,
+  syncPrescriptionLookupIndex,
+} from '../services/patientLookupIndexSync';
 import { cancelPrescription, getPrescriptionWithItems } from '../services/prescriptionService';
 import type { Prescription, PrescriptionItem } from '../types';
 import { formatDateTime } from '../utils/format';
@@ -32,9 +48,14 @@ export const PrescriptionDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [syncingLookup, setSyncingLookup] = useState(false);
+  const [copiedField, setCopiedField] = useState<'lookup' | 'code' | null>(null);
   const [paperSize, setPaperSize] = useState<PrescriptionPaperSize>(
     searchParams.get('size') === 'a5' ? 'a5' : 'a4'
   );
+
+  const canSyncLookup =
+    effectiveRole === 'admin' || effectiveRole === 'doctor' || effectiveRole === 'pharmacist';
 
   const loadData = async () => {
     if (!id) return;
@@ -48,6 +69,11 @@ export const PrescriptionDetailPage: React.FC = () => {
       }
       setPrescription(res.prescription);
       setItems(res.items);
+
+      // Keep patientLookupIndex mirror up-to-date when staff inspect a prescription
+      if (canSyncLookup) {
+        void syncPrescriptionLookupIndex(res.prescription, res.items);
+      }
     } catch (err) {
       toast.error('Lỗi tải chi tiết đơn thuốc', extractFriendlyFirebaseError(err));
     } finally {
@@ -60,6 +86,37 @@ export const PrescriptionDetailPage: React.FC = () => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  const handleCopyText = async (value: string, field: 'lookup' | 'code') => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField((cur) => (cur === field ? null : cur)), 1800);
+    } catch {
+      toast.info('Mã tra cứu', value);
+    }
+  };
+
+  const handleManualSyncLookup = async () => {
+    if (!prescription) return;
+    setSyncingLookup(true);
+    try {
+      const result = await syncPrescriptionLookupIndex(prescription, items);
+      if (result.synced) {
+        toast.success(
+          'Đã đồng bộ dữ liệu tra cứu bệnh nhân',
+          `Đơn ${prescription.code} đã sẵn sàng tra cứu trên cổng Bệnh nhân.`
+        );
+      } else {
+        toast.warning(
+          'Chưa thể đồng bộ tra cứu',
+          result.error || 'Vui lòng kiểm tra lại số điện thoại đăng ký trong đơn thuốc.'
+        );
+      }
+    } finally {
+      setSyncingLookup(false);
+    }
+  };
 
   const handleExportPdf = useCallback(async () => {
     if (!sheetRef.current || !prescription) return;
@@ -274,6 +331,100 @@ export const PrescriptionDetailPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Patient Lookup Info Bar (Screen Only) */}
+      {(() => {
+        const registeredPhones = getRegisteredLookupPhones({
+          patientPhone: prescription.patientPhone,
+          contactPhone: prescription.contactPhone,
+        });
+        const lookupDisplayCode = prescription.lookupCode || prescription.code;
+        return (
+          <div className="bg-sky-50/70 border border-sky-200 rounded-xl px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 mt-0.5">
+                <KeyRound className="w-4 h-4" />
+              </div>
+              <div className="text-xs text-slate-700 space-y-1 min-w-0">
+                <p className="font-bold text-slate-900">Thông tin tra cứu dành cho bệnh nhân</p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {prescription.lookupCode && (
+                    <span className="inline-flex items-center gap-1.5">
+                      Mã tra cứu BN:{' '}
+                      <strong className="font-mono-tabular text-sky-800">
+                        {prescription.lookupCode}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(prescription.lookupCode, 'lookup')}
+                        className="text-sky-700 hover:text-sky-900 p-0.5"
+                        title="Sao chép mã tra cứu"
+                      >
+                        {copiedField === 'lookup' ? (
+                          <Check className="w-3.5 h-3.5 text-teal-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5">
+                    Mã đơn thuốc:{' '}
+                    <strong className="font-mono-tabular text-slate-900">
+                      {prescription.code}
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText(prescription.code, 'code')}
+                      className="text-slate-600 hover:text-slate-900 p-0.5"
+                      title="Sao chép mã đơn thuốc"
+                    >
+                      {copiedField === 'code' ? (
+                        <Check className="w-3.5 h-3.5 text-teal-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </span>
+                  <span>
+                    SĐT tra cứu:{' '}
+                    {registeredPhones.length > 0 ? (
+                      <strong className="font-mono-tabular text-slate-900">
+                        {registeredPhones.join(' / ')}
+                      </strong>
+                    ) : (
+                      <strong className="text-amber-700">
+                        Chưa có SĐT hợp lệ (cần cập nhật SĐT 10–11 số để tra cứu)
+                      </strong>
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canSyncLookup && (
+                <button
+                  type="button"
+                  disabled={syncingLookup}
+                  onClick={handleManualSyncLookup}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-800 bg-white hover:bg-sky-100 border border-sky-200 rounded-lg disabled:opacity-60 whitespace-nowrap transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingLookup ? 'animate-spin' : ''}`} />
+                  {syncingLookup ? 'Đang đồng bộ...' : 'Đồng bộ tra cứu'}
+                </button>
+              )}
+              <Link
+                to={`/tra-cuu-don-thuoc?code=${encodeURIComponent(lookupDisplayCode)}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg whitespace-nowrap transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Mở cổng tra cứu
+              </Link>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Printable & PDF Official TT 26/2025/TT-BYT Sheet */}
       <PrescriptionPrintView
