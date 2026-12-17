@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2,
   Eye,
@@ -9,6 +10,8 @@ import {
   Printer,
   Save,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Stethoscope,
   Trash2,
   UserPlus,
@@ -58,6 +61,11 @@ import {
   UNCONFIGURED_FACILITY_CODE,
 } from '../utils/format';
 import { exportPrescriptionElementToPdf } from '../utils/prescriptionPdf';
+import {
+  classifyMedicineLegalGroup,
+  classifyPrescriptionByMedicines,
+  numberToVietnameseWords,
+} from '../utils/prescriptionClassification';
 import {
   getPatientAgeInMonths,
   isChildUnder72Months,
@@ -128,6 +136,11 @@ export const CreatePrescriptionPage: React.FC = () => {
   );
   const [notes, setNotes] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  // MOH N/H controlled prescription fields (Phụ lục II & III - TT 26/2025/TT-BYT)
+  const [treatmentBatch, setTreatmentBatch] = useState('Đợt 1');
+  const [batchDateRange, setBatchDateRange] = useState('');
+  const [receiverName, setReceiverName] = useState('');
+  const [receiverIdNumber, setReceiverIdNumber] = useState('');
 
   const [lines, setLines] = useState<DraftLine[]>([
     {
@@ -258,6 +271,10 @@ export const CreatePrescriptionPage: React.FC = () => {
         setPurchaseDeadline(rx.purchaseDeadline || '');
         setNotes(rx.notes || '');
         setContactPhone(rx.contactPhone || rx.patientPhone || '');
+        setTreatmentBatch(rx.treatmentBatch || 'Đợt 1');
+        setBatchDateRange(rx.batchDateRange || '');
+        setReceiverName(rx.receiverName || '');
+        setReceiverIdNumber(rx.receiverIdNumber || '');
         setExistingItems(res.items);
         setLines(
           res.items.map((it, idx) => ({
@@ -398,6 +415,20 @@ export const CreatePrescriptionPage: React.FC = () => {
     [lines]
   );
 
+  const selectedMedicines = useMemo(
+    () =>
+      lines
+        .map((l) => (l.medicineId ? medById.get(l.medicineId) : undefined))
+        .filter((m): m is Medicine => Boolean(m)),
+    [lines, medById]
+  );
+
+  const autoClassification = useMemo(
+    () => classifyPrescriptionByMedicines(selectedMedicines),
+    [selectedMedicines]
+  );
+  const isControlledRx = autoClassification.type === 'N' || autoClassification.type === 'H';
+
   const quickAddMedicine = (med: Medicine) => {
     const inferredRoute = inferDefaultRouteForMedicine(med);
     setLines((prev) => {
@@ -489,9 +520,9 @@ export const CreatePrescriptionPage: React.FC = () => {
 
     const previewRx: Prescription = {
       id: editId || 'preview_draft',
-      code: editCode || `${facilityPrefix}-XXXXXXX-C`,
+      code: editCode || `${facilityPrefix}-XXXXXXX-${autoClassification.type}`,
       lookupCode: editLookupCode || 'XEMTRUOC',
-      prescriptionType: 'C',
+      prescriptionType: autoClassification.type,
       facilityCode: hospitalConfig.facilityCode || '',
       facilityName: hospitalConfig.facilityName,
       facilityAddress: hospitalConfig.facilityAddress,
@@ -522,6 +553,10 @@ export const CreatePrescriptionPage: React.FC = () => {
       followUpAdvice,
       purchaseDeadline,
       contactPhone: contactPhone || patientPhone || hospitalConfig.facilityPhone,
+      treatmentBatch: isControlledRx ? treatmentBatch : '',
+      batchDateRange: isControlledRx ? batchDateRange : '',
+      receiverName: isControlledRx ? receiverName : '',
+      receiverIdNumber: isControlledRx ? receiverIdNumber : '',
       acceptedBy: '',
       acceptedByName: '',
       dispensedBy: '',
@@ -576,7 +611,7 @@ export const CreatePrescriptionPage: React.FC = () => {
       });
       toast.success(
         'Đã xuất PDF bản xem trước',
-        `Khổ giấy ${previewPaperSize.toUpperCase()} — Phụ lục I (TT 26/2025/TT-BYT)`
+        `Khổ giấy ${previewPaperSize.toUpperCase()} — ${autoClassification.meta.appendixLabel}`
       );
     } catch (err) {
       toast.error(
@@ -593,8 +628,10 @@ export const CreatePrescriptionPage: React.FC = () => {
     if (!profile) return;
 
     const validationMsg = validatePrescriptionForm({
+      prescriptionType: autoClassification.type,
       patientCode,
       patientName,
+      patientIdNumber,
       patientDob,
       patientGender,
       patientWeight,
@@ -640,6 +677,7 @@ export const CreatePrescriptionPage: React.FC = () => {
     try {
       if (editId) {
         await updatePendingPrescription(profile, editId, existingItems, {
+          prescriptionType: autoClassification.type,
           patientId: selectedPatientId,
           patientCode,
           patientName,
@@ -659,12 +697,20 @@ export const CreatePrescriptionPage: React.FC = () => {
           followUpAdvice,
           purchaseDeadline,
           contactPhone: contactPhone || patientPhone || hospitalConfig.facilityPhone,
+          treatmentBatch: isControlledRx ? treatmentBatch : '',
+          batchDateRange: isControlledRx ? batchDateRange : '',
+          receiverName: isControlledRx ? receiverName : '',
+          receiverIdNumber: isControlledRx ? receiverIdNumber : '',
           items: mappedItems,
         });
-        toast.success('Đã cập nhật đơn thuốc', `Đơn ${editCode} đã được lưu.`);
+        toast.success(
+          'Đã cập nhật đơn thuốc',
+          `Đơn ${editCode} (${autoClassification.meta.officialHeader}) đã được lưu.`
+        );
         navigate(`/prescriptions/${editId}`);
       } else {
         const res = await createPrescription(profile, {
+          prescriptionType: autoClassification.type,
           patientId: selectedPatientId,
           patientCode,
           patientName,
@@ -684,12 +730,19 @@ export const CreatePrescriptionPage: React.FC = () => {
           followUpAdvice,
           purchaseDeadline,
           contactPhone: contactPhone || patientPhone || hospitalConfig.facilityPhone,
+          treatmentBatch: isControlledRx ? treatmentBatch : '',
+          batchDateRange: isControlledRx ? batchDateRange : '',
+          receiverName: isControlledRx ? receiverName : '',
+          receiverIdNumber: isControlledRx ? receiverIdNumber : '',
           items: mappedItems,
         });
         if (activeAppointment) {
           await completeAppointmentWithPrescription(profile, activeAppointment.id, res.id, res.code);
         }
-        toast.success('Tạo đơn thuốc thành công', `Mã đơn TT 26/2025: ${res.code}`);
+        toast.success(
+          `Phát hành ${autoClassification.meta.officialHeader} thành công`,
+          `Mã đơn TT 26/2025: ${res.code}`
+        );
         navigate(`/prescriptions/${res.id}`);
       }
     } catch (err) {
@@ -727,7 +780,7 @@ export const CreatePrescriptionPage: React.FC = () => {
               {editId ? `Chỉnh sửa đơn thuốc ${editCode}` : 'Kê đơn thuốc mới'}
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Biểu mẫu tuân thủ Phụ lục I – Thông tư 26/2025/TT-BYT (ngày 30/06/2025). Bác sĩ trực tiếp chỉ định toàn bộ thuốc và liều dùng.
+              Tự động xác định mẫu đơn <strong>C (Phụ lục I)</strong>, <strong>"N" – Gây nghiện (Phụ lục II)</strong> hoặc <strong>"H" – Hướng thần / Tiền chất (Phụ lục III)</strong> theo Thông tư 26/2025/TT-BYT dựa trên thuốc bác sĩ kê.
             </p>
           </div>
         </div>
@@ -823,40 +876,78 @@ export const CreatePrescriptionPage: React.FC = () => {
         </div>
       )}
 
-      {/* Facility & Prescription Code Rule Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-            <Building2 className="w-4 h-4" />
+      {/* Facility & Auto-Classification Banner (C / N / H) */}
+      <div
+        className={`rounded-xl border p-5 space-y-3 no-print transition-colors ${autoClassification.meta.bannerClass}`}
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
+                autoClassification.type === 'N'
+                  ? 'bg-rose-100 text-rose-700 border-rose-200'
+                  : autoClassification.type === 'H'
+                    ? 'bg-violet-100 text-violet-700 border-violet-200'
+                    : 'bg-white text-sky-700 border-sky-200'
+              }`}
+            >
+              {isControlledRx ? (
+                <ShieldAlert className="w-5 h-5" />
+              ) : (
+                <ShieldCheck className="w-5 h-5" />
+              )}
+            </div>
+            <div className="text-xs space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-900 text-sm">
+                  Tự động xác định: {autoClassification.meta.officialHeader}
+                </span>
+                <span
+                  className={`text-[11px] font-bold px-2 py-0.5 rounded border ${autoClassification.meta.badgeClass}`}
+                >
+                  {autoClassification.meta.appendixLabel}
+                </span>
+              </div>
+              <p className="text-slate-700 leading-relaxed">{autoClassification.reasonSummary}</p>
+              <p className="text-slate-500 flex items-center gap-1.5 flex-wrap">
+                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {hospitalConfig.facilityName} · {hospitalConfig.facilityAddress}
+                  {hospitalConfig.facilityPhone ? ` · ĐT: ${hospitalConfig.facilityPhone}` : ''}
+                </span>
+              </p>
+            </div>
           </div>
-          <div className="text-xs space-y-1">
-            <p className="font-bold text-slate-900 text-sm">{hospitalConfig.facilityName}</p>
-            <p className="text-slate-600">
-              Địa chỉ: {hospitalConfig.facilityAddress}
-              {hospitalConfig.facilityPhone ? ` · ĐT: ${hospitalConfig.facilityPhone}` : ''}
-            </p>
-            <p className="text-slate-500">
-              Loại đơn đang phát hành: <strong className="text-slate-800">C – Đơn thuốc khác</strong> (Mẫu gây nghiện N và hướng thần/tiền chất H chưa kích hoạt khi chưa triển khai quy trình kiểm soát đặc biệt).
-            </p>
+
+          <div className="md:text-right shrink-0 space-y-1">
+            <span className="block text-xs text-slate-500">Cấu trúc mã đơn tự động (14 ký tự)</span>
+            <span
+              className={`font-mono-tabular font-bold text-sm ${autoClassification.meta.accentTextClass}`}
+            >
+              {editCode || `${facilityPrefixDisplay}-XXXXXXX-${autoClassification.type}`}
+            </span>
+            {!hospitalConfig.facilityCode && (
+              <p className="text-[11px] text-amber-700">
+                Chưa cấu hình mã cơ sở KCB (tạm dùng {UNCONFIGURED_FACILITY_CODE}).{' '}
+                {effectiveRole === 'admin' && (
+                  <Link to="/settings" className="underline font-semibold">
+                    Cấu hình ngay
+                  </Link>
+                )}
+              </p>
+            )}
           </div>
         </div>
 
-        <div className="md:text-right shrink-0 space-y-1">
-          <span className="block text-xs text-slate-500">Cấu trúc mã đơn (14 ký tự)</span>
-          <span className="font-mono-tabular font-bold text-sm text-sky-700">
-            {editCode || `${facilityPrefixDisplay}-XXXXXXX-C`}
-          </span>
-          {!hospitalConfig.facilityCode && (
-            <p className="text-[11px] text-amber-700">
-              Chưa cấu hình mã cơ sở KCB (tạm dùng {UNCONFIGURED_FACILITY_CODE}).{' '}
-              {effectiveRole === 'admin' && (
-                <Link to="/settings" className="underline font-semibold">
-                  Cấu hình ngay
-                </Link>
-              )}
-            </p>
-          )}
-        </div>
+        {autoClassification.hasMixedGroups && autoClassification.mixedWarning && (
+          <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-950">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <strong className="font-bold">Cảnh báo kê lẫn nhóm thuốc pháp lý: </strong>
+              {autoClassification.mixedWarning}
+            </div>
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6 no-print">
@@ -961,14 +1052,24 @@ export const CreatePrescriptionPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Số ĐDCN / CCCD / Căn cước / Hộ chiếu (nếu có)
+                  Số ĐDCN / CCCD / Căn cước / Hộ chiếu{' '}
+                  {isControlledRx ? (
+                    <span className="text-rose-600 font-bold">(Bắt buộc cho Đơn "{autoClassification.type}") *</span>
+                  ) : (
+                    '(nếu có)'
+                  )}
                 </label>
                 <input
                   type="text"
+                  required={isControlledRx}
                   value={patientIdNumber}
                   onChange={(e) => setPatientIdNumber(e.target.value)}
                   placeholder="12 chữ số CCCD hoặc số hộ chiếu"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-tabular focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                  className={`w-full px-3 py-2 text-sm border rounded-lg font-mono-tabular focus:outline-none focus:ring-2 ${
+                    isControlledRx && !patientIdNumber.trim()
+                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-600'
+                      : 'border-slate-300 focus:ring-sky-500/20 focus:border-sky-600'
+                  }`}
                 />
               </div>
 
@@ -1225,12 +1326,86 @@ export const CreatePrescriptionPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Section C: Phần thuốc điều trị (Phụ lục I) */}
+        {/* Controlled Prescription N/H Supplemental Section */}
+        {isControlledRx && (
+          <div
+            className={`rounded-xl border p-5 space-y-4 ${
+              autoClassification.type === 'N'
+                ? 'bg-rose-50/60 border-rose-300'
+                : 'bg-violet-50/60 border-violet-300'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-black/10">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Thông tin kiểm soát đặc biệt — {autoClassification.meta.officialHeader} (
+                  {autoClassification.meta.appendixLabel})
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {autoClassification.meta.legalBasis}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Đợt điều trị {autoClassification.type === 'N' && '(VD: Đợt 1, Đợt 2, Đợt 3)'}
+                </label>
+                <input
+                  type="text"
+                  value={treatmentBatch}
+                  onChange={(e) => setTreatmentBatch(e.target.value)}
+                  placeholder="Đợt 1"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Thời gian đợt điều trị
+                </label>
+                <input
+                  type="text"
+                  value={batchDateRange}
+                  onChange={(e) => setBatchDateRange(e.target.value)}
+                  placeholder="VD: Từ 17/12/2026 đến 26/12/2026"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Họ tên người nhận thuốc (nếu lĩnh thay)
+                </label>
+                <input
+                  type="text"
+                  value={receiverName}
+                  onChange={(e) => setReceiverName(e.target.value)}
+                  placeholder="Để trống nếu người bệnh tự lĩnh"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  CCCD / ĐDCN người nhận thuốc
+                </label>
+                <input
+                  type="text"
+                  value={receiverIdNumber}
+                  onChange={(e) => setReceiverIdNumber(e.target.value)}
+                  placeholder="Số CCCD người nhận thuốc"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Section C: Phần thuốc điều trị */}
         <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                C. Thuốc điều trị (Phụ lục I – Thông tư 26/2025/TT-BYT)
+                C. Thuốc điều trị ({autoClassification.meta.appendixLabel})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Bác sĩ chọn thuốc từ kho bệnh viện và nhập trực tiếp đầy đủ 7 thông số sử dụng theo quy định.
@@ -1255,15 +1430,34 @@ export const CreatePrescriptionPage: React.FC = () => {
           <div className="space-y-4">
             {lines.map((line, index) => {
               const selectedMed = line.medicineId ? medById.get(line.medicineId) : undefined;
+              const lineLegal = selectedMed ? classifyMedicineLegalGroup(selectedMed) : null;
               return (
                 <div
                   key={line.key}
-                  className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3"
+                  className={`p-4 rounded-xl border space-y-3 ${
+                    lineLegal?.type === 'N'
+                      ? 'border-rose-300 bg-rose-50/35'
+                      : lineLegal?.type === 'H'
+                        ? 'border-violet-300 bg-violet-50/35'
+                        : 'border-slate-200 bg-slate-50/50'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-700 font-mono-tabular">
-                      Thuốc #{index + 1}
-                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-700 font-mono-tabular">
+                        Thuốc #{index + 1}
+                      </span>
+                      {lineLegal?.type === 'N' && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-300">
+                          {lineLegal.shortTag} · Tự động áp dụng Đơn "N"
+                        </span>
+                      )}
+                      {lineLegal?.type === 'H' && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded border bg-violet-50 text-violet-700 border-violet-300">
+                          {lineLegal.shortTag} · Tự động áp dụng Đơn "H"
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => removeLine(line.key)}
@@ -1310,6 +1504,11 @@ export const CreatePrescriptionPage: React.FC = () => {
                         onChange={(e) => updateLine(line.key, 'quantity', Number(e.target.value))}
                         className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-tabular bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
                       />
+                      {isControlledRx && line.quantity > 0 && (
+                        <p className="text-[11px] italic text-slate-600 mt-1">
+                          Bằng chữ: <strong>{numberToVietnameseWords(line.quantity)}</strong>
+                        </p>
+                      )}
                     </div>
 
                     <div className="md:col-span-2">
@@ -1487,7 +1686,7 @@ export const CreatePrescriptionPage: React.FC = () => {
             <div className="bg-white px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Xem trước đơn thuốc (Phụ lục I – Thông tư 26/2025/TT-BYT)
+                  Xem trước {autoClassification.meta.officialHeader} ({autoClassification.meta.appendixLabel})
                 </h3>
                 <p className="text-xs text-slate-500">
                   Kiểm tra đầy đủ thông tin người bệnh, thuốc điều trị và lời dặn trước khi lưu.

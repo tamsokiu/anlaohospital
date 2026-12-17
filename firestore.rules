@@ -172,7 +172,7 @@ service cloud.firestore {
         'isActive', 'isDemo', 'createdBy', 'createdAt', 'updatedAt'
       ]) && data.keys().hasOnly([
         'id', 'code', 'name', 'activeIngredient', 'concentration', 'unit',
-        'category', 'stockQuantity', 'minThreshold', 'expiryDate',
+        'category', 'legalClassification', 'stockQuantity', 'minThreshold', 'expiryDate',
         'manufacturer', 'batchNumber', 'location', 'description',
         'isActive', 'isDemo', 'createdBy', 'createdAt', 'updatedAt'
       ])
@@ -183,6 +183,7 @@ service cloud.firestore {
       && data.concentration is string && data.concentration.size() >= 1 && data.concentration.size() <= 60
       && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30
       && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+      && (!('legalClassification' in data) || data.legalClassification in ['C', 'N', 'H'])
       && data.stockQuantity is number && data.stockQuantity >= 0
       && data.minThreshold is number && data.minThreshold >= 0
       && data.expiryDate is string && data.expiryDate.size() == 10 && data.expiryDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -251,7 +252,9 @@ service cloud.firestore {
         'guardianName', 'guardianPhone', 'prescriptionType',
         'facilityCode', 'facilityName', 'facilityAddress', 'facilityPhone',
         'dietAdvice', 'lifestyleAdvice', 'followUpDate', 'followUpAdvice',
-        'purchaseDeadline', 'purchaseDeadlineAdvice', 'contactPhone', 'prescriberTitle'
+        'purchaseDeadline', 'purchaseDeadlineAdvice', 'contactPhone', 'prescriberTitle',
+        // Optional TT 26/2025 Phụ lục II (N) & Phụ lục III (H) controlled prescription fields
+        'treatmentBatch', 'batchDateRange', 'receiverName', 'receiverIdNumber'
       ])
       && isValidId(data.id) && data.id == prescriptionId
       && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
@@ -278,6 +281,11 @@ service cloud.firestore {
       && data.dispensedByName is string && data.dispensedByName.size() <= 100
       && (!('dispensedAt' in data) || data.dispensedAt == null || data.dispensedAt is timestamp)
       && data.pharmacistNote is string && data.pharmacistNote.size() <= 500
+      && (!('prescriptionType' in data) || data.prescriptionType in ['C', 'N', 'H'])
+      && (!('treatmentBatch' in data) || (data.treatmentBatch is string && data.treatmentBatch.size() <= 40))
+      && (!('batchDateRange' in data) || (data.batchDateRange is string && data.batchDateRange.size() <= 80))
+      && (!('receiverName' in data) || (data.receiverName is string && data.receiverName.size() <= 120))
+      && (!('receiverIdNumber' in data) || (data.receiverIdNumber is string && data.receiverIdNumber.size() <= 32))
       && data.isDemo is bool
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
@@ -327,6 +335,11 @@ service cloud.firestore {
         && (!('followUpAdvice' in data) || (data.followUpAdvice is string && data.followUpAdvice.size() <= 200))
         && (!('purchaseDeadline' in data) || (data.purchaseDeadline is string && data.purchaseDeadline.size() <= 160))
         && (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 24))
+        && (!('prescriptionType' in data) || data.prescriptionType in ['C', 'N', 'H'])
+        && (!('treatmentBatch' in data) || (data.treatmentBatch is string && data.treatmentBatch.size() <= 40))
+        && (!('batchDateRange' in data) || (data.batchDateRange is string && data.batchDateRange.size() <= 80))
+        && (!('receiverName' in data) || (data.receiverName is string && data.receiverName.size() <= 120))
+        && (!('receiverIdNumber' in data) || (data.receiverIdNumber is string && data.receiverIdNumber.size() <= 32))
         && data.updatedAt is timestamp;
     }
 
@@ -685,7 +698,7 @@ service cloud.firestore {
         && incoming().createdBy == request.auth.uid
         && isRecentServerTime(incoming().createdAt)
         && isRecentServerTime(incoming().updatedAt)
-        && isAdmin();
+        && hasActiveRole(['admin', 'pharmacist']);
       allow update: if isSignedIn() && isValidId(medicineId)
         && isValidMedicineStockUpdate(incoming())
         && (!('id' in existing()) || incoming().id == existing().id)
@@ -699,7 +712,7 @@ service cloud.firestore {
           || (isValidMedicine(incoming(), medicineId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'code', 'name', 'activeIngredient', 'concentration', 'unit',
-              'category', 'stockQuantity', 'minThreshold', 'expiryDate',
+              'category', 'legalClassification', 'stockQuantity', 'minThreshold', 'expiryDate',
               'manufacturer', 'batchNumber', 'location', 'description',
               'isActive', 'updatedAt'
             ]) && isAdmin())
@@ -785,7 +798,9 @@ service cloud.firestore {
               'patientAddress', 'patientPhone', 'guardianName', 'diagnosis',
               'department', 'itemCount', 'totalQuantity', 'notes',
               'dietAdvice', 'lifestyleAdvice', 'followUpAdvice',
-              'purchaseDeadline', 'contactPhone', 'status', 'updatedAt'
+              'purchaseDeadline', 'contactPhone', 'prescriptionType',
+              'treatmentBatch', 'batchDateRange', 'receiverName', 'receiverIdNumber',
+              'status', 'updatedAt'
             ])
             && hasActiveRole(['doctor', 'admin']))
           // Pharmacist accepts pending prescription

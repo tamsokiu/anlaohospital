@@ -14,6 +14,7 @@ import { extractFriendlyFirebaseError } from '../firebase/errors';
 import { cancelPrescription, getPrescriptionWithItems } from '../services/prescriptionService';
 import type { Prescription, PrescriptionItem } from '../types';
 import { formatDateTime } from '../utils/format';
+import { PRESCRIPTION_TYPE_META } from '../utils/prescriptionClassification';
 import { exportPrescriptionElementToPdf } from '../utils/prescriptionPdf';
 
 export const PrescriptionDetailPage: React.FC = () => {
@@ -171,14 +172,21 @@ export const PrescriptionDetailPage: React.FC = () => {
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-bold text-slate-900 font-mono-tabular">
                 {prescription.code}
               </h1>
+              <span
+                className={`text-xs font-bold px-2 py-0.5 rounded border ${
+                  PRESCRIPTION_TYPE_META[prescription.prescriptionType || 'C'].badgeClass
+                }`}
+              >
+                {PRESCRIPTION_TYPE_META[prescription.prescriptionType || 'C'].shortLabel}
+              </span>
               <PrescriptionStatusText status={prescription.status} />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Mẫu đơn thuốc Phụ lục I – Thông tư 26/2025/TT-BYT · Tạo lúc{' '}
+              {PRESCRIPTION_TYPE_META[prescription.prescriptionType || 'C'].appendixLabel} · Tạo lúc{' '}
               {formatDateTime(prescription.createdAt)}
             </p>
           </div>

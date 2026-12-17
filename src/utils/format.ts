@@ -1,5 +1,5 @@
 import type { Timestamp } from 'firebase/firestore';
-import type { Medicine, MedicineAlertLevel } from '../types';
+import type { Medicine, MedicineAlertLevel, PrescriptionTypeCode } from '../types';
 
 export function formatDateTime(ts?: Timestamp | Date | null): string {
   if (!ts) return '—';
@@ -76,13 +76,15 @@ export function formatVietnamesePrescriptionDate(ts?: Timestamp | Date | null): 
 export const UNCONFIGURED_FACILITY_CODE = '00000';
 
 /**
- * Generates prescription code following Phụ lục I – Thông tư 26/2025/TT-BYT:
+ * Generates prescription code following Thông tư 26/2025/TT-BYT:
  * [5 chars facility code]-[7 chars unique random alphanumeric]-[1 char type: C|N|H]
- * Note: Only 'C' (Đơn thuốc khác) is enabled until N/H clinical workflows are deployed.
+ * - C: Đơn thuốc thông thường (Phụ lục I)
+ * - N: Đơn thuốc gây nghiện (Phụ lục II)
+ * - H: Đơn thuốc hướng thần, thuốc tiền chất (Phụ lục III)
  */
 export function generatePrescriptionCode(
   facilityCode = '',
-  prescriptionType: 'C' = 'C'
+  prescriptionType: PrescriptionTypeCode = 'C'
 ): string {
   const cleanFacility = (facilityCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const prefix =

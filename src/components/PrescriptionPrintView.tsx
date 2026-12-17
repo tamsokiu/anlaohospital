@@ -5,6 +5,10 @@ import {
   type PrescriptionItem,
 } from '../types';
 import { formatDateOnly, formatVietnamesePrescriptionDate } from '../utils/format';
+import {
+  numberToVietnameseWords,
+  PRESCRIPTION_TYPE_META,
+} from '../utils/prescriptionClassification';
 import { isChildUnder72Months } from '../utils/validation';
 
 export type PrescriptionPaperSize = 'a4' | 'a5';
@@ -146,6 +150,10 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
         : rawFacilityAddress;
     const facilityPhone = prescription.facilityPhone?.trim() || '0225 3825 888';
     const prescriptionType = prescription.prescriptionType || 'C';
+    const typeMeta = PRESCRIPTION_TYPE_META[prescriptionType];
+    const isNarcotic = prescriptionType === 'N';
+    const isPsychotropic = prescriptionType === 'H';
+    const isControlled = isNarcotic || isPsychotropic;
 
     const genderMaleChecked = prescription.patientGender === 'Nam';
     const genderFemaleChecked = prescription.patientGender === 'Nữ';
@@ -170,15 +178,20 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
               maxWidth: isA5 ? '148mm' : '210mm',
               margin: '0 auto 10px auto',
               padding: '8px 12px',
-              backgroundColor: '#f0f9ff',
-              border: '1px solid #bae6fd',
+              backgroundColor: isNarcotic ? '#fff1f2' : isPsychotropic ? '#f5f3ff' : '#f0f9ff',
+              border: isNarcotic
+                ? '1px solid #fecdd3'
+                : isPsychotropic
+                  ? '1px solid #ddd6fe'
+                  : '1px solid #bae6fd',
               borderRadius: '8px',
-              color: '#0369a1',
+              color: isNarcotic ? '#be123c' : isPsychotropic ? '#6d28d9' : '#0369a1',
               fontSize: '12px',
               fontFamily: 'var(--font-sans)',
             }}
           >
-            Bản xem trước mẫu đơn thuốc theo <strong>Phụ lục I – Thông tư 26/2025/TT-BYT</strong> ({paperSize.toUpperCase()}). Mã đơn thuốc chính thức sẽ được hệ thống cấp duy nhất khi bấm Lưu.
+            Bản xem trước <strong>{typeMeta.officialHeader}</strong> theo{' '}
+            <strong>{typeMeta.appendixLabel}</strong> ({paperSize.toUpperCase()}). Mã đơn thuốc chính thức sẽ được hệ thống cấp duy nhất khi bấm Lưu.
           </div>
         )}
 
@@ -241,7 +254,7 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
                   color: '#1e293b',
                 }}
               >
-                Phụ lục I – Thông tư 26/2025/TT-BYT
+                {typeMeta.appendixLabel}
               </div>
               <div style={{ fontSize: isA5 ? '10.5px' : '12px', marginTop: '2px' }}>
                 <strong>Mã đơn thuốc:</strong>{' '}
@@ -260,7 +273,7 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
                 <PrescriptionBarcodeSvg value={prescription.code} compact={isA5} />
               </div>
               <div style={{ fontSize: isA5 ? '9.5px' : '11px', marginTop: '2px' }}>
-                Loại đơn: <strong>{prescriptionType}</strong> · Mã BN:{' '}
+                Mẫu đơn: <strong>{prescriptionType}</strong> · Mã BN:{' '}
                 <strong style={{ fontFamily: "'Courier New', Courier, monospace" }}>
                   {prescription.patientCode}
                 </strong>
@@ -285,7 +298,7 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
           </div>
 
           {/* 2. Tiêu đề chính */}
-          <div style={{ textAlign: 'center', margin: isA5 ? '10px 0 8px 0' : '16px 0 12px 0' }}>
+          <div style={{ textAlign: 'center', margin: isA5 ? '10px 0 8px 0' : '15px 0 11px 0' }}>
             <h2
               className="a4-rx-title"
               style={{
@@ -299,8 +312,38 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
                 color: '#000000',
               }}
             >
-              ĐƠN THUỐC
+              {typeMeta.title}
             </h2>
+            {isControlled && (
+              <div
+                style={{
+                  fontSize: isA5 ? '10.5px' : '12px',
+                  fontStyle: 'italic',
+                  fontWeight: 600,
+                  marginTop: '2px',
+                  color: '#000000',
+                }}
+              >
+                {isNarcotic
+                  ? '(Đơn thuốc gây nghiện — Lưu 03 bản theo quy định Bộ Y tế)'
+                  : '(Đơn thuốc hướng thần, thuốc tiền chất — Lưu 03 bản theo quy định Bộ Y tế)'}
+              </div>
+            )}
+            {isControlled && (prescription.treatmentBatch?.trim() || prescription.batchDateRange?.trim() || isNarcotic) && (
+              <div
+                style={{
+                  fontSize: isA5 ? '10.5px' : '12px',
+                  marginTop: '3px',
+                  color: '#000000',
+                }}
+              >
+                <strong>Đợt điều trị:</strong>{' '}
+                {prescription.treatmentBatch?.trim() || 'Đợt .......'}
+                {'  ·  '}
+                <strong>Thời gian:</strong>{' '}
+                {prescription.batchDateRange?.trim() || 'Từ ngày ..../..../...... đến hết ngày ..../..../......'}
+              </div>
+            )}
           </div>
 
           {/* 3. Phần thông tin người bệnh (Bố cục giấy mẫu Bộ Y tế với ô đánh dấu giới tính chuẩn) */}
@@ -368,14 +411,16 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
                 )}
               </div>
               <div style={{ flex: '1 1 50%', textAlign: 'right' }}>
-                <span>Số ĐDCN/CCCD/Căn cước/Hộ chiếu (nếu có): </span>
+                <span>
+                  Số ĐDCN/CCCD/Căn cước/Hộ chiếu {isControlled ? '(bắt buộc)' : '(nếu có)'}:{' '}
+                </span>
                 <span
                   style={{
                     fontFamily: "'Courier New', Courier, monospace",
                     fontWeight: idNumberClean ? 700 : 400,
                   }}
                 >
-                  {idNumberClean || 'Không có'}
+                  {idNumberClean || (isControlled ? '....................................' : 'Không có')}
                 </span>
               </div>
             </div>
@@ -444,16 +489,16 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
             <table className="a4-rx-table moh-rx-table">
               <colgroup>
                 <col style={{ width: '7%' }} />
-                <col style={{ width: '69%' }} />
+                <col style={{ width: isControlled ? '61%' : '69%' }} />
                 <col style={{ width: '10%' }} />
-                <col style={{ width: '14%' }} />
+                <col style={{ width: isControlled ? '22%' : '14%' }} />
               </colgroup>
               <thead>
                 <tr>
                   <th>STT</th>
                   <th>Tên thuốc, nồng độ/hàm lượng và hướng dẫn sử dụng</th>
                   <th>ĐVT</th>
-                  <th>Số lượng / Thể tích</th>
+                  <th>{isControlled ? 'Số lượng (Số & Chữ)' : 'Số lượng / Thể tích'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -562,6 +607,19 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
                           }}
                         >
                           <div>{qtyFormatted}</div>
+                          {isControlled && (
+                            <div
+                              style={{
+                                fontSize: isA5 ? '9.5px' : '11px',
+                                fontWeight: 400,
+                                fontStyle: 'italic',
+                                marginTop: '2px',
+                                lineHeight: 1.3,
+                              }}
+                            >
+                              ({numberToVietnameseWords(item.quantity)})
+                            </div>
+                          )}
                           {!isPreview && item.dispensedQuantity > 0 && (
                             <div
                               className="no-print"
@@ -628,6 +686,60 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
             )}
           </div>
 
+          {/* 5b. Phần kiểm soát đặc biệt cho Đơn thuốc "N" và Đơn thuốc "H" */}
+          {isControlled && (
+            <div
+              style={{
+                marginTop: isA5 ? '10px' : '12px',
+                padding: isA5 ? '7px 9px' : '9px 12px',
+                border: '1px solid #000000',
+                fontSize: isA5 ? '10.5px' : '11.8px',
+                lineHeight: 1.5,
+                color: '#000000',
+              }}
+            >
+              <div style={{ fontWeight: 700, marginBottom: '2px' }}>
+                {isNarcotic
+                  ? 'Thông tin lĩnh thuốc gây nghiện & Cam kết của người bệnh / đại diện người bệnh:'
+                  : 'Thông tin người mua / lĩnh thuốc hướng thần, thuốc tiền chất:'}
+              </div>
+              <div>
+                - Họ và tên người nhận thuốc:{' '}
+                <strong>
+                  {prescription.receiverName?.trim() || '......................................................'}
+                </strong>
+                {'  ·  '}
+                Số CCCD/ĐDCN:{' '}
+                <strong style={{ fontFamily: "'Courier New', Courier, monospace" }}>
+                  {prescription.receiverIdNumber?.trim() || '................................'}
+                </strong>
+              </div>
+              {isNarcotic && (
+                <div style={{ fontStyle: 'italic', marginTop: '2px' }}>
+                  Tôi cam kết sử dụng thuốc gây nghiện đúng mục đích điều trị cho người bệnh có tên trên đơn và chịu trách nhiệm trước pháp luật; hoàn trả phần thuốc thừa (nếu có) cho cơ sở đã cấp/bán thuốc khi không tiếp tục sử dụng.
+                </div>
+              )}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  marginTop: '6px',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ flex: '1 1 50%' }}>
+                  <em>Chữ ký người nhận thuốc:</em> ....................................
+                </div>
+                <div style={{ flex: '1 1 50%', textAlign: 'right' }}>
+                  <em>Xác nhận cơ sở cấp/bán thuốc:</em> ..............................
+                </div>
+              </div>
+              <div style={{ fontSize: isA5 ? '9.5px' : '10.5px', fontStyle: 'italic', marginTop: '4px' }}>
+                * {typeMeta.copyNotice}
+              </div>
+            </div>
+          )}
+
           {/* 6. Phần cuối đơn & Chữ ký Bác sĩ/Y sĩ khám bệnh */}
           <div
             className="a4-rx-footer"
@@ -636,12 +748,12 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
               justifyContent: 'space-between',
               alignItems: 'flex-start',
               gap: isA5 ? '14px' : '24px',
-              marginTop: isA5 ? '14px' : '22px',
+              marginTop: isA5 ? '14px' : '20px',
               fontSize: isA5 ? '11px' : '12.5px',
               lineHeight: 1.55,
             }}
           >
-            {/* Left official reminders & pediatric guardian */}
+            {/* Left official reminders & facility confirmation (for N/H) */}
             <div style={{ flex: '1 1 54%' }}>
               <div style={{ fontWeight: 700, fontStyle: 'italic' }}>
                 Khám bệnh lại xin mang theo đơn này.
@@ -665,6 +777,23 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
                     : 'Không áp dụng'}
                 </span>
               </div>
+
+              {isControlled && (
+                <div style={{ marginTop: isA5 ? '10px' : '14px', textAlign: 'center', maxWidth: '240px' }}>
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      fontSize: isA5 ? '10.5px' : '12px',
+                    }}
+                  >
+                    Xác nhận của cơ sở khám bệnh, chữa bệnh
+                  </div>
+                  <div style={{ fontSize: isA5 ? '9.5px' : '11px', fontStyle: 'italic' }}>
+                    (Ký tên, đóng dấu)
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Right doctor signature block */}
@@ -683,7 +812,7 @@ export const PrescriptionPrintView = forwardRef<HTMLDivElement, PrescriptionPrin
               <div style={{ fontSize: isA5 ? '10px' : '11.5px', fontStyle: 'italic' }}>
                 (Ký, ghi rõ họ tên)
               </div>
-              <div style={{ height: isA5 ? '42px' : '60px' }} />
+              <div style={{ height: isA5 ? '42px' : '56px' }} />
               <div style={{ fontWeight: 700, fontSize: isA5 ? '12px' : '13.5px' }}>
                 {prescription.doctorName}
               </div>

@@ -17,6 +17,7 @@ import {
 } from '../services/prescriptionService';
 import type { Prescription, PrescriptionItem } from '../types';
 import { formatDateTime } from '../utils/format';
+import { PRESCRIPTION_TYPE_META } from '../utils/prescriptionClassification';
 
 export const DispensingManagementPage: React.FC = () => {
   const { profile } = useAuth();
@@ -325,7 +326,16 @@ export const DispensingManagementPage: React.FC = () => {
                         }`}
                       >
                         <td className="py-3 px-4 font-mono-tabular font-semibold text-sky-700 whitespace-nowrap">
-                          {rx.code}
+                          <div>{rx.code}</div>
+                          {(rx.prescriptionType === 'N' || rx.prescriptionType === 'H') && (
+                            <span
+                              className={`inline-block mt-0.5 font-sans text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                PRESCRIPTION_TYPE_META[rx.prescriptionType].badgeClass
+                              }`}
+                            >
+                              {PRESCRIPTION_TYPE_META[rx.prescriptionType].shortLabel}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <div className="font-semibold text-slate-900">{rx.patientName}</div>
@@ -384,15 +394,51 @@ export const DispensingManagementPage: React.FC = () => {
               <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
                 <div>
                   <p className="text-xs text-slate-500">Đơn thuốc đang chọn</p>
-                  <h2 className="text-lg font-bold text-slate-900 font-mono-tabular">
-                    {selectedRx.code}
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-slate-900 font-mono-tabular">
+                      {selectedRx.code}
+                    </h2>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                        PRESCRIPTION_TYPE_META[selectedRx.prescriptionType || 'C'].badgeClass
+                      }`}
+                    >
+                      {PRESCRIPTION_TYPE_META[selectedRx.prescriptionType || 'C'].shortLabel}
+                    </span>
+                  </div>
                   <p className="text-xs text-slate-600 mt-1">
                     {selectedRx.patientName} ({selectedRx.patientCode}) · {selectedRx.department}
                   </p>
                 </div>
                 <PrescriptionStatusText status={selectedRx.status} />
               </div>
+
+              {(selectedRx.prescriptionType === 'N' || selectedRx.prescriptionType === 'H') && (
+                <div
+                  className={`p-3 rounded-lg border text-xs space-y-1 ${
+                    PRESCRIPTION_TYPE_META[selectedRx.prescriptionType].bannerClass
+                  }`}
+                >
+                  <p className="font-bold">
+                    Kiểm soát đặc biệt: {PRESCRIPTION_TYPE_META[selectedRx.prescriptionType].officialHeader}
+                  </p>
+                  <p>
+                    Đối chiếu CCCD/ĐDCN người bệnh:{' '}
+                    <strong className="font-mono-tabular">
+                      {selectedRx.patientIdNumber || 'Chưa ghi nhận'}
+                    </strong>
+                    {selectedRx.receiverName
+                      ? ` · Người lĩnh thay: ${selectedRx.receiverName} (${selectedRx.receiverIdNumber || '—'})`
+                      : ''}
+                  </p>
+                  {selectedRx.treatmentBatch && (
+                    <p>
+                      Đợt điều trị: <strong>{selectedRx.treatmentBatch}</strong>
+                      {selectedRx.batchDateRange ? ` (${selectedRx.batchDateRange})` : ''}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="text-xs space-y-1 text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200">
                 <p>

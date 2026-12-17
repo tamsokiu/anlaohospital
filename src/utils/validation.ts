@@ -36,6 +36,9 @@ export const BLUEPRINT_LIMITS = {
   ADVICE_MAX: 300,
   FOLLOW_UP_MAX: 200,
   PURCHASE_DEADLINE_MAX: 160,
+  TREATMENT_BATCH_MAX: 40,
+  BATCH_DATE_RANGE_MAX: 80,
+  RECEIVER_NAME_MAX: 120,
   DOSAGE_MAX: 120,
   FREQUENCY_MAX: 120,
   ROUTE_MAX: 60,
@@ -68,8 +71,10 @@ export function isChildUnder72Months(dobIso: string, refDate = new Date()): bool
 }
 
 export interface PrescriptionDraftValidationInput {
+  prescriptionType?: 'C' | 'N' | 'H';
   patientCode: string;
   patientName: string;
+  patientIdNumber?: string;
   patientDob: string;
   patientGender: string;
   patientWeight: string;
@@ -95,6 +100,12 @@ export function validatePrescriptionForm(input: PrescriptionDraftValidationInput
   if (!['Nam', 'Nữ', 'Khác'].includes(input.patientGender)) return 'Vui lòng chọn giới tính hợp lệ.';
   if (!input.patientAddress.trim()) {
     return 'Vui lòng nhập nơi thường trú / nơi tạm trú / nơi ở hiện tại theo Thông tư 26/2025/TT-BYT.';
+  }
+  if (
+    (input.prescriptionType === 'N' || input.prescriptionType === 'H') &&
+    !(input.patientIdNumber ?? '').trim()
+  ) {
+    return `Đơn thuốc "${input.prescriptionType}" (${input.prescriptionType === 'N' ? 'Gây nghiện' : 'Hướng thần / Tiền chất'}) bắt buộc có số CCCD / ĐDCN / Hộ chiếu của người bệnh theo Thông tư 26/2025/TT-BYT.`;
   }
   if (isChildUnder72Months(input.patientDob)) {
     if (!input.patientWeight.trim()) {

@@ -24,6 +24,7 @@ import type {
   PatientGender,
   Prescription,
   PrescriptionItem,
+  PrescriptionTypeCode,
   UserRole,
 } from '../types';
 import { generateLookupCode, generatePrescriptionCode, generateSafeId } from '../utils/format';
@@ -192,6 +193,7 @@ export interface CreatePrescriptionItemInput {
 }
 
 export interface CreatePrescriptionInput {
+  prescriptionType?: PrescriptionTypeCode;
   patientId?: string;
   patientCode: string;
   patientName: string;
@@ -211,6 +213,10 @@ export interface CreatePrescriptionInput {
   followUpAdvice?: string;
   purchaseDeadline?: string;
   contactPhone?: string;
+  treatmentBatch?: string;
+  batchDateRange?: string;
+  receiverName?: string;
+  receiverIdNumber?: string;
   items: CreatePrescriptionItemInput[];
 }
 
@@ -246,10 +252,14 @@ function buildPrescriptionItemPayload(
 export async function createPrescription(
   doctor: HospitalUser,
   input: CreatePrescriptionInput
-): Promise<{ id: string; code: string }> {
+): Promise<{ id: string; code: string; prescriptionType: PrescriptionTypeCode }> {
   const rxId = generateSafeId('rx');
   const hospitalCfg = await getHospitalConfig();
-  const rxCode = generatePrescriptionCode(hospitalCfg.facilityCode, 'C');
+  const rxType: PrescriptionTypeCode =
+    input.prescriptionType === 'N' || input.prescriptionType === 'H'
+      ? input.prescriptionType
+      : 'C';
+  const rxCode = generatePrescriptionCode(hospitalCfg.facilityCode, rxType);
   const lookupCode = generateLookupCode();
   const path = `prescriptions/${rxId}`;
 
@@ -275,7 +285,7 @@ export async function createPrescription(
       id: rxId,
       code: rxCode,
       lookupCode,
-      prescriptionType: 'C' as const,
+      prescriptionType: rxType,
       facilityCode: clampString(hospitalCfg.facilityCode, BLUEPRINT_LIMITS.FACILITY_CODE_MAX),
       facilityName: clampString(hospitalCfg.facilityName, BLUEPRINT_LIMITS.FACILITY_NAME_MAX) || 'Bệnh viện Đa khoa Quốc tế An Lão',
       facilityAddress: clampString(hospitalCfg.facilityAddress, BLUEPRINT_LIMITS.FACILITY_ADDRESS_MAX) || 'Thôn Câu Hạ A, xã An Quang, TP. Hải Phòng',
@@ -306,6 +316,10 @@ export async function createPrescription(
       followUpAdvice: clampString(input.followUpAdvice || '', BLUEPRINT_LIMITS.FOLLOW_UP_MAX),
       purchaseDeadline: clampString(input.purchaseDeadline || '', BLUEPRINT_LIMITS.PURCHASE_DEADLINE_MAX),
       contactPhone: safeContactPhone,
+      treatmentBatch: clampString(input.treatmentBatch || '', BLUEPRINT_LIMITS.TREATMENT_BATCH_MAX),
+      batchDateRange: clampString(input.batchDateRange || '', BLUEPRINT_LIMITS.BATCH_DATE_RANGE_MAX),
+      receiverName: clampString(input.receiverName || '', BLUEPRINT_LIMITS.RECEIVER_NAME_MAX),
+      receiverIdNumber: clampString(input.receiverIdNumber || '', BLUEPRINT_LIMITS.PATIENT_ID_NUMBER_MAX),
       acceptedBy: '',
       acceptedByName: '',
       dispensedBy: '',
@@ -362,10 +376,10 @@ export async function createPrescription(
       action: 'CREATE_PRESCRIPTION',
       targetType: 'prescription',
       targetId: rxId,
-      details: `Tạo đơn thuốc ${rxCode} cho bệnh nhân ${input.patientName} (${input.patientCode}) - ${input.items.length} thuốc`,
+      details: `Tạo đơn thuốc Mẫu ${rxType} (${rxCode}) cho bệnh nhân ${input.patientName} (${input.patientCode}) - ${input.items.length} thuốc`,
     });
 
-    return { id: rxId, code: rxCode };
+    return { id: rxId, code: rxCode, prescriptionType: rxType };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -380,8 +394,13 @@ export async function updatePendingPrescription(
   const path = `prescriptions/${prescriptionId}`;
   try {
     const totalQty = input.items.reduce((acc, it) => acc + Math.max(1, Math.floor(it.quantity)), 0);
+    const rxType: PrescriptionTypeCode =
+      input.prescriptionType === 'N' || input.prescriptionType === 'H'
+        ? input.prescriptionType
+        : 'C';
 
     await updateDoc(doc(db, 'prescriptions', prescriptionId), {
+      prescriptionType: rxType,
       patientId: clampString(input.patientId || '', 128),
       patientCode: clampString(input.patientCode.toUpperCase(), BLUEPRINT_LIMITS.PATIENT_CODE_MAX) || 'BN',
       patientName: clampString(input.patientName, BLUEPRINT_LIMITS.PATIENT_NAME_MAX) || 'Bệnh nhân',
@@ -403,6 +422,10 @@ export async function updatePendingPrescription(
       followUpAdvice: clampString(input.followUpAdvice || '', BLUEPRINT_LIMITS.FOLLOW_UP_MAX),
       purchaseDeadline: clampString(input.purchaseDeadline || '', BLUEPRINT_LIMITS.PURCHASE_DEADLINE_MAX),
       contactPhone: clampString(input.contactPhone || input.patientPhone || '', BLUEPRINT_LIMITS.PHONE_MAX),
+      treatmentBatch: clampString(input.treatmentBatch || '', BLUEPRINT_LIMITS.TREATMENT_BATCH_MAX),
+      batchDateRange: clampString(input.batchDateRange || '', BLUEPRINT_LIMITS.BATCH_DATE_RANGE_MAX),
+      receiverName: clampString(input.receiverName || '', BLUEPRINT_LIMITS.RECEIVER_NAME_MAX),
+      receiverIdNumber: clampString(input.receiverIdNumber || '', BLUEPRINT_LIMITS.PATIENT_ID_NUMBER_MAX),
       updatedAt: serverTimestamp(),
     });
 

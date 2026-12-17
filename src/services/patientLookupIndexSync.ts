@@ -146,6 +146,10 @@ export interface LookupIndexRxShape {
   followUpAdvice?: string;
   purchaseDeadline?: string;
   contactPhone?: string;
+  treatmentBatch?: string;
+  batchDateRange?: string;
+  receiverName?: string;
+  receiverIdNumber?: string;
   pharmacistNote?: string;
   isDemo?: boolean;
 }
@@ -221,6 +225,10 @@ export function buildPatientLookupIndexPayload(
       rx.contactPhone || rx.patientPhone || rx.facilityPhone || '',
       BLUEPRINT_LIMITS.PHONE_MAX
     ),
+    treatmentBatch: clampString(rx.treatmentBatch || '', BLUEPRINT_LIMITS.TREATMENT_BATCH_MAX),
+    batchDateRange: clampString(rx.batchDateRange || '', BLUEPRINT_LIMITS.BATCH_DATE_RANGE_MAX),
+    receiverName: clampString(rx.receiverName || '', BLUEPRINT_LIMITS.RECEIVER_NAME_MAX),
+    receiverIdNumber: clampString(rx.receiverIdNumber || '', BLUEPRINT_LIMITS.PATIENT_ID_NUMBER_MAX),
     pharmacistNote: clampString(rx.pharmacistNote || '', BLUEPRINT_LIMITS.NOTES_MAX),
     items: mappedItems,
     isDemo: Boolean(rx.isDemo),

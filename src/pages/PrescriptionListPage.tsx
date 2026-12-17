@@ -7,8 +7,9 @@ import { TableSkeleton } from '../components/LoadingSpinner';
 import { PrescriptionStatusText } from '../components/StatusText';
 import { useAuth } from '../contexts/AuthContext';
 import { useHospitalData } from '../hooks/useHospitalData';
-import type { PrescriptionStatus } from '../types';
+import type { PrescriptionStatus, PrescriptionTypeCode } from '../types';
 import { formatDateTime, formatNumber, toIsoDateInput } from '../utils/format';
+import { PRESCRIPTION_TYPE_META } from '../utils/prescriptionClassification';
 
 export const PrescriptionListPage: React.FC = () => {
   const { profile, effectiveRole } = useAuth();
@@ -17,6 +18,7 @@ export const PrescriptionListPage: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | PrescriptionStatus>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | PrescriptionTypeCode>('all');
   const [dateFilter, setDateFilter] = useState('');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [page, setPage] = useState(1);
@@ -28,6 +30,7 @@ export const PrescriptionListPage: React.FC = () => {
     const q = search.trim().toLowerCase();
     const list = prescriptions.filter((rx) => {
       if (statusFilter !== 'all' && rx.status !== statusFilter) return false;
+      if (typeFilter !== 'all' && (rx.prescriptionType || 'C') !== typeFilter) return false;
       if (dateFilter && toIsoDateInput(rx.prescribedAt) !== dateFilter) return false;
       if (!q) return true;
       return (
@@ -44,7 +47,7 @@ export const PrescriptionListPage: React.FC = () => {
       const tb = b.createdAt && typeof b.createdAt.toMillis === 'function' ? b.createdAt.toMillis() : 0;
       return sortDir === 'desc' ? tb - ta : ta - tb;
     });
-  }, [prescriptions, search, statusFilter, dateFilter, sortDir]);
+  }, [prescriptions, search, statusFilter, typeFilter, dateFilter, sortDir]);
 
   const paginated = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -109,6 +112,21 @@ export const PrescriptionListPage: React.FC = () => {
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <select
+              value={typeFilter}
+              onChange={(e) => {
+                setTypeFilter(e.target.value as 'all' | PrescriptionTypeCode);
+                setPage(1);
+              }}
+              aria-label="Lọc theo mẫu đơn thuốc"
+              className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+            >
+              <option value="all">Tất cả mẫu đơn (C/N/H)</option>
+              <option value="N">Đơn "N" · Gây nghiện</option>
+              <option value="H">Đơn "H" · Hướng thần / TC</option>
+              <option value="C">Đơn C · Thông thường</option>
+            </select>
+
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -192,8 +210,18 @@ export const PrescriptionListPage: React.FC = () => {
                         <Link to={`/prescriptions/${rx.id}`} className="font-semibold text-sky-700 hover:underline">
                           {rx.code}
                         </Link>
-                        <div className="text-[11px] text-slate-500 font-sans">
-                          Mẫu {rx.prescriptionType || 'C'} · TT 26/2025
+                        <div className="mt-0.5 font-sans">
+                          {(() => {
+                            const rxType = rx.prescriptionType || 'C';
+                            const meta = PRESCRIPTION_TYPE_META[rxType];
+                            return (
+                              <span
+                                className={`inline-block text-[11px] font-semibold px-1.5 py-0.5 rounded border ${meta.badgeClass}`}
+                              >
+                                {meta.shortLabel}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </td>
                       <td className="py-3 px-4">

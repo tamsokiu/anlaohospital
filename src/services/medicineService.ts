@@ -16,11 +16,19 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { CONTROLLED_MEDICINES_NH } from '../data/controlledMedicinesNH';
 import { HOSPITAL_MEDICINES_100 } from '../data/hospitalMedicines100';
 import { db } from '../firebase/config';
 import { handleFirestoreError, OperationType } from '../firebase/errors';
-import type { HospitalUser, Medicine, StockMovement, StockMovementType } from '../types';
+import type {
+  HospitalUser,
+  Medicine,
+  PrescriptionTypeCode,
+  StockMovement,
+  StockMovementType,
+} from '../types';
 import { generateSafeId } from '../utils/format';
+import { classifyMedicineLegalGroup } from '../utils/prescriptionClassification';
 import { BLUEPRINT_LIMITS, clampString } from '../utils/validation';
 import { createAuditLog } from './auditLogService';
 
@@ -121,6 +129,7 @@ export interface MedicineFormInput {
   concentration: string;
   unit: string;
   category: string;
+  legalClassification?: PrescriptionTypeCode;
   stockQuantity: number;
   minThreshold: number;
   expiryDate: string;
@@ -137,6 +146,13 @@ export async function createMedicine(
 ): Promise<string> {
   const id = generateSafeId('med');
   const path = `medicines/${id}`;
+  const resolvedLegalType: PrescriptionTypeCode =
+    input.legalClassification ||
+    classifyMedicineLegalGroup({
+      activeIngredient: input.activeIngredient,
+      name: input.name,
+      category: input.category,
+    }).type;
   try {
     await setDoc(doc(db, 'medicines', id), {
       id,
@@ -146,6 +162,7 @@ export async function createMedicine(
       concentration: clampString(input.concentration, BLUEPRINT_LIMITS.MED_CONCENTRATION_MAX),
       unit: clampString(input.unit, BLUEPRINT_LIMITS.MED_UNIT_MAX),
       category: clampString(input.category, BLUEPRINT_LIMITS.MED_CATEGORY_MAX),
+      legalClassification: resolvedLegalType,
       stockQuantity: Math.max(0, Math.floor(input.stockQuantity)),
       minThreshold: Math.max(0, Math.floor(input.minThreshold)),
       expiryDate: input.expiryDate.trim(),
@@ -206,6 +223,13 @@ export async function updateMedicineDetails(
   input: Omit<MedicineFormInput, 'stockQuantity'>
 ): Promise<void> {
   const path = `medicines/${medicineId}`;
+  const resolvedLegalType: PrescriptionTypeCode =
+    input.legalClassification ||
+    classifyMedicineLegalGroup({
+      activeIngredient: input.activeIngredient,
+      name: input.name,
+      category: input.category,
+    }).type;
   try {
     await updateDoc(doc(db, 'medicines', medicineId), {
       code: clampString(input.code, BLUEPRINT_LIMITS.MED_CODE_MAX),
@@ -214,6 +238,7 @@ export async function updateMedicineDetails(
       concentration: clampString(input.concentration, BLUEPRINT_LIMITS.MED_CONCENTRATION_MAX),
       unit: clampString(input.unit, BLUEPRINT_LIMITS.MED_UNIT_MAX),
       category: clampString(input.category, BLUEPRINT_LIMITS.MED_CATEGORY_MAX),
+      legalClassification: resolvedLegalType,
       minThreshold: Math.max(0, Math.floor(input.minThreshold)),
       expiryDate: input.expiryDate.trim(),
       manufacturer: clampString(input.manufacturer, BLUEPRINT_LIMITS.MED_MANUFACTURER_MAX),
@@ -373,15 +398,27 @@ export async function seedHospitalCatalog100(
       if (data.code) existingCodes.add(data.code.trim().toUpperCase());
     });
 
-    const missing = HOSPITAL_MEDICINES_100.filter(
+    const combinedCatalog = [
+      ...HOSPITAL_MEDICINES_100.map((item) => ({
+        ...item,
+        legalClassification: classifyMedicineLegalGroup({
+          activeIngredient: item.activeIngredient,
+          name: item.name,
+          category: item.category,
+        }).type,
+      })),
+      ...CONTROLLED_MEDICINES_NH,
+    ];
+
+    const missing = combinedCatalog.filter(
       (item) => !existingIds.has(item.id) && !existingCodes.has(item.code.toUpperCase())
     );
 
     if (missing.length === 0) {
       return {
         addedCount: 0,
-        skippedCount: HOSPITAL_MEDICINES_100.length,
-        totalCatalog: HOSPITAL_MEDICINES_100.length,
+        skippedCount: combinedCatalog.length,
+        totalCatalog: combinedCatalog.length,
       };
     }
 
@@ -398,6 +435,7 @@ export async function seedHospitalCatalog100(
           concentration: clampString(item.concentration, BLUEPRINT_LIMITS.MED_CONCENTRATION_MAX),
           unit: clampString(item.unit, BLUEPRINT_LIMITS.MED_UNIT_MAX),
           category: clampString(item.category, BLUEPRINT_LIMITS.MED_CATEGORY_MAX),
+          legalClassification: item.legalClassification,
           stockQuantity: Math.max(0, Math.floor(item.stockQuantity)),
           minThreshold: Math.max(0, Math.floor(item.minThreshold)),
           expiryDate: daysFromNowIso(item.expiryDaysOffset),
@@ -422,13 +460,91 @@ export async function seedHospitalCatalog100(
       action: 'SEED_HOSPITAL_CATALOG_100',
       targetType: 'medicine',
       targetId: 'catalog_100',
-      details: `Nạp danh mục ${missing.length} thuốc thiết yếu bệnh viện kèm chức năng điều trị (tổng bộ chuẩn: ${HOSPITAL_MEDICINES_100.length})`,
+      details: `Nạp danh mục ${missing.length} thuốc bệnh viện (bao gồm thuốc Gây nghiện N & Hướng thần/Tiền chất H; tổng bộ chuẩn: ${combinedCatalog.length})`,
     });
 
     return {
       addedCount: missing.length,
-      skippedCount: HOSPITAL_MEDICINES_100.length - missing.length,
-      totalCatalog: HOSPITAL_MEDICINES_100.length,
+      skippedCount: combinedCatalog.length - missing.length,
+      totalCatalog: combinedCatalog.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'medicines');
+  }
+}
+
+export async function seedControlledMedicinesNH(
+  actor: HospitalUser
+): Promise<{ addedCount: number; skippedCount: number; totalCatalog: number }> {
+  if (actor.role !== 'admin' && actor.role !== 'pharmacist') {
+    throw new Error(
+      'Chỉ Quản trị viên (Admin) hoặc Dược sĩ mới được phép nạp danh mục thuốc Gây nghiện (N) & Hướng thần/Tiền chất (H).'
+    );
+  }
+
+  try {
+    const existingSnap = await getDocs(query(collection(db, 'medicines'), limit(300)));
+    const existingIds = new Set<string>();
+    const existingCodes = new Set<string>();
+    existingSnap.docs.forEach((d) => {
+      existingIds.add(d.id);
+      const data = d.data() as Partial<Medicine>;
+      if (data.code) existingCodes.add(data.code.trim().toUpperCase());
+    });
+
+    const missing = CONTROLLED_MEDICINES_NH.filter(
+      (item) => !existingIds.has(item.id) && !existingCodes.has(item.code.toUpperCase())
+    );
+
+    if (missing.length === 0) {
+      return {
+        addedCount: 0,
+        skippedCount: CONTROLLED_MEDICINES_NH.length,
+        totalCatalog: CONTROLLED_MEDICINES_NH.length,
+      };
+    }
+
+    const batch = writeBatch(db);
+    for (const item of missing) {
+      batch.set(doc(db, 'medicines', item.id), {
+        id: item.id,
+        code: clampString(item.code, BLUEPRINT_LIMITS.MED_CODE_MAX),
+        name: clampString(item.name, BLUEPRINT_LIMITS.MED_NAME_MAX),
+        activeIngredient: clampString(item.activeIngredient, BLUEPRINT_LIMITS.MED_INGREDIENT_MAX),
+        concentration: clampString(item.concentration, BLUEPRINT_LIMITS.MED_CONCENTRATION_MAX),
+        unit: clampString(item.unit, BLUEPRINT_LIMITS.MED_UNIT_MAX),
+        category: clampString(item.category, BLUEPRINT_LIMITS.MED_CATEGORY_MAX),
+        legalClassification: item.legalClassification,
+        stockQuantity: Math.max(0, Math.floor(item.stockQuantity)),
+        minThreshold: Math.max(0, Math.floor(item.minThreshold)),
+        expiryDate: daysFromNowIso(item.expiryDaysOffset),
+        manufacturer: clampString(item.manufacturer, BLUEPRINT_LIMITS.MED_MANUFACTURER_MAX),
+        batchNumber: clampString(item.batchNumber, BLUEPRINT_LIMITS.MED_BATCH_MAX),
+        location: clampString(item.location, BLUEPRINT_LIMITS.MED_LOCATION_MAX),
+        description: clampString(item.description, BLUEPRINT_LIMITS.MED_DESC_MAX),
+        isActive: true,
+        isDemo: false,
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+
+    await createAuditLog({
+      actorId: actor.uid,
+      actorName: actor.displayName,
+      actorRole: actor.role,
+      action: 'SEED_CONTROLLED_MEDICINES_NH',
+      targetType: 'medicine',
+      targetId: 'controlled_nh',
+      details: `Nạp ${missing.length} thuốc kiểm soát đặc biệt (Nhóm N - Gây nghiện & Nhóm H - Hướng thần/Tiền chất)`,
+    });
+
+    return {
+      addedCount: missing.length,
+      skippedCount: CONTROLLED_MEDICINES_NH.length - missing.length,
+      totalCatalog: CONTROLLED_MEDICINES_NH.length,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'medicines');

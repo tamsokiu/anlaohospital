@@ -9,6 +9,7 @@ import {
   PackagePlus,
   Plus,
   Search,
+  ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
@@ -19,18 +20,21 @@ import { MedicineAlertText } from '../components/StatusText';
 import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../contexts/ConfirmContext';
 import { useToast } from '../contexts/ToastContext';
+import { CONTROLLED_MEDICINES_NH } from '../data/controlledMedicinesNH';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
 import { useHospitalData } from '../hooks/useHospitalData';
 import {
   createMedicine,
   deleteMedicine,
   recordStockMovement,
+  seedControlledMedicinesNH,
   seedHospitalCatalog100,
   updateMedicineDetails,
   type MedicineFormInput,
 } from '../services/medicineService';
-import type { Medicine, MedicineAlertLevel } from '../types';
+import type { Medicine, MedicineAlertLevel, PrescriptionTypeCode } from '../types';
 import { formatDateOnly, formatNumber, getMedicineAlertLevel } from '../utils/format';
+import { classifyMedicineLegalGroup } from '../utils/prescriptionClassification';
 import { validateMedicineForm } from '../utils/validation';
 
 const EMPTY_MED_FORM: MedicineFormInput = {
@@ -40,6 +44,7 @@ const EMPTY_MED_FORM: MedicineFormInput = {
   concentration: '',
   unit: 'Viên',
   category: 'Kháng sinh',
+  legalClassification: 'C',
   stockQuantity: 0,
   minThreshold: 50,
   expiryDate: '',
@@ -59,9 +64,11 @@ export const MedicineInventoryPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [alertFilter, setAlertFilter] = useState<'all' | MedicineAlertLevel>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [legalFilter, setLegalFilter] = useState<'all' | PrescriptionTypeCode>('all');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [seedingCatalog, setSeedingCatalog] = useState(false);
+  const [seedingControlled, setSeedingControlled] = useState(false);
 
   // Add/Edit modal
   const [medModalOpen, setMedModalOpen] = useState(false);
@@ -106,12 +113,21 @@ export const MedicineInventoryPage: React.FC = () => {
     };
   }, [medicines]);
 
+  const missingControlledCount = useMemo(() => {
+    const existingIds = new Set(medicines.map((m) => m.id));
+    const existingCodes = new Set(medicines.map((m) => m.code.trim().toUpperCase()));
+    return CONTROLLED_MEDICINES_NH.filter(
+      (c) => !existingIds.has(c.id) && !existingCodes.has(c.code.toUpperCase())
+    ).length;
+  }, [medicines]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return medicines.filter((m) => {
       const level = getMedicineAlertLevel(m);
       if (alertFilter !== 'all' && level !== alertFilter) return false;
       if (categoryFilter !== 'all' && m.category !== categoryFilter) return false;
+      if (legalFilter !== 'all' && classifyMedicineLegalGroup(m).type !== legalFilter) return false;
       if (!q) return true;
       return (
         m.code.toLowerCase().includes(q) ||
@@ -121,7 +137,7 @@ export const MedicineInventoryPage: React.FC = () => {
         (m.description ?? '').toLowerCase().includes(q)
       );
     });
-  }, [medicines, search, alertFilter, categoryFilter]);
+  }, [medicines, search, alertFilter, categoryFilter, legalFilter]);
 
   const paginated = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -139,6 +155,7 @@ export const MedicineInventoryPage: React.FC = () => {
 
   const openEditModal = (m: Medicine) => {
     setEditingMed(m);
+    const legal = classifyMedicineLegalGroup(m);
     setMedForm({
       code: m.code,
       name: m.name,
@@ -146,6 +163,7 @@ export const MedicineInventoryPage: React.FC = () => {
       concentration: m.concentration,
       unit: m.unit,
       category: m.category,
+      legalClassification: legal.type,
       stockQuantity: m.stockQuantity,
       minThreshold: m.minThreshold,
       expiryDate: m.expiryDate,
@@ -261,13 +279,41 @@ export const MedicineInventoryPage: React.FC = () => {
     }
   };
 
+  const handleSeedControlledNH = async () => {
+    if (!profile) return;
+    const ok = await confirm({
+      title: 'Nạp danh mục thuốc Gây nghiện (N) & Hướng thần / Tiền chất (H)',
+      message:
+        'Hệ thống sẽ bổ sung 15 loại thuốc kiểm soát đặc biệt (6 thuốc Gây nghiện nhóm N như Morphine, Fentanyl, Pethidine, Codein và 9 thuốc Hướng thần / Tiền chất nhóm H như Diazepam, Alprazolam, Zolpidem, Phenobarbital, Midazolam, Clonazepam, Tramadol, Ephedrine, Pseudoephedrin) vào kho Firestore. Các thuốc đã tồn tại sẽ được bỏ qua tự động.',
+      confirmLabel: 'Nạp thuốc N & H vào kho',
+    });
+    if (!ok) return;
+
+    setSeedingControlled(true);
+    try {
+      const res = await seedControlledMedicinesNH(profile);
+      if (res.addedCount === 0) {
+        toast.info('Danh mục N & H đã đầy đủ', 'Toàn bộ 15 loại thuốc gây nghiện và hướng thần/tiền chất đã có trong kho.');
+      } else {
+        toast.success(
+          `Đã nạp ${res.addedCount} thuốc kiểm soát đặc biệt (N & H)`,
+          'Bác sĩ đã có thể kê đơn và hệ thống sẽ tự động nhận diện Mẫu Đơn "N" hoặc Đơn "H".'
+        );
+      }
+    } catch (err) {
+      toast.error('Nạp thuốc N & H thất bại', extractFriendlyFirebaseError(err));
+    } finally {
+      setSeedingControlled(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Quản lý kho thuốc</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Theo dõi danh mục thuốc, chức năng điều trị, tồn kho và hạn sử dụng theo thời gian thực.
+            Theo dõi danh mục thuốc, phân loại pháp lý (C / N / H), tồn kho và hạn sử dụng theo thời gian thực.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -280,6 +326,21 @@ export const MedicineInventoryPage: React.FC = () => {
               Lịch sử nhập/xuất kho
             </Link>
           )}
+          {canAdjustStock && (
+            <button
+              type="button"
+              disabled={seedingControlled}
+              onClick={handleSeedControlledNH}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              {seedingControlled
+                ? 'Đang nạp thuốc N & H...'
+                : missingControlledCount > 0
+                  ? `Nạp thuốc N & H (+${missingControlledCount})`
+                  : 'Thuốc N & H (Đầy đủ)'}
+            </button>
+          )}
           {isAdminRole && (
             <>
               <button
@@ -289,7 +350,7 @@ export const MedicineInventoryPage: React.FC = () => {
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
               >
                 <PackagePlus className="w-4 h-4" />
-                {seedingCatalog ? 'Đang nạp 100 thuốc...' : 'Nạp 100 thuốc chuẩn BV'}
+                {seedingCatalog ? 'Đang nạp danh mục...' : 'Nạp danh mục chuẩn BV'}
               </button>
               <button
                 type="button"
@@ -372,6 +433,21 @@ export const MedicineInventoryPage: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2.5">
             <select
+              value={legalFilter}
+              onChange={(e) => {
+                setLegalFilter(e.target.value as 'all' | PrescriptionTypeCode);
+                setPage(1);
+              }}
+              aria-label="Lọc theo phân loại pháp lý"
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+            >
+              <option value="all">Tất cả phân loại (C / N / H)</option>
+              <option value="N">Nhóm N · Thuốc gây nghiện</option>
+              <option value="H">Nhóm H · Hướng thần / Tiền chất</option>
+              <option value="C">Nhóm C · Thuốc thông thường</option>
+            </select>
+
+            <select
               value={categoryFilter}
               onChange={(e) => {
                 setCategoryFilter(e.target.value);
@@ -431,6 +507,7 @@ export const MedicineInventoryPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {paginated.map((med) => {
                   const level = getMedicineAlertLevel(med);
+                  const legal = classifyMedicineLegalGroup(med);
                   return (
                     <tr key={med.id} className="hover:bg-slate-50/75 transition-colors">
                       <td className="py-3 px-4 font-mono-tabular font-semibold text-sky-700 whitespace-nowrap align-top">
@@ -439,7 +516,19 @@ export const MedicineInventoryPage: React.FC = () => {
                         </Link>
                       </td>
                       <td className="py-3 px-4 align-top">
-                        <div className="font-semibold text-slate-900">{med.name}</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{med.name}</span>
+                          {legal.type === 'N' && (
+                            <span className="text-[11px] font-bold px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-300">
+                              {legal.shortTag}
+                            </span>
+                          )}
+                          {legal.type === 'H' && (
+                            <span className="text-[11px] font-bold px-1.5 py-0.5 rounded border bg-violet-50 text-violet-700 border-violet-300">
+                              {legal.shortTag}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-slate-500">
                           {med.activeIngredient || med.category}
                           {med.category ? ` · ${med.category}` : ''}
@@ -593,6 +682,27 @@ export const MedicineInventoryPage: React.FC = () => {
                     onChange={(e) => setMedForm({ ...medForm, category: e.target.value })}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Phân loại pháp lý (Thông tư 26/2025/TT-BYT) <span className="text-rose-600">*</span>
+                  </label>
+                  <select
+                    value={medForm.legalClassification || 'C'}
+                    onChange={(e) =>
+                      setMedForm({
+                        ...medForm,
+                        legalClassification: e.target.value as PrescriptionTypeCode,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="C">Nhóm C — Thuốc kê đơn thông thường (Phụ lục I)</option>
+                    <option value="N">Nhóm N — Thuốc gây nghiện (Đơn thuốc "N" – Phụ lục II)</option>
+                    <option value="H">
+                      Nhóm H — Thuốc hướng thần / Thuốc tiền chất (Đơn thuốc "H" – Phụ lục III)
+                    </option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Pill, Plus, Search, X } from 'lucide-react';
 import type { Medicine } from '../types';
 import { getMedicineAlertLevel } from '../utils/format';
+import { classifyMedicineLegalGroup } from '../utils/prescriptionClassification';
 
 /**
  * Normalize Vietnamese text for accent-insensitive, case-insensitive search.
@@ -71,8 +72,10 @@ export function searchMedicines(
     const nConcentration = normalizeVietnameseSearch(med.concentration);
     const nCategory = normalizeVietnameseSearch(med.category);
     const nDesc = normalizeVietnameseSearch(med.description);
+    const legal = classifyMedicineLegalGroup(med);
+    const nLegal = normalizeVietnameseSearch(`${legal.type} ${legal.label} ${legal.shortTag}`);
 
-    const combined = `${nName} ${nIngredient} ${nCode} ${nConcentration} ${nCategory} ${nDesc}`;
+    const combined = `${nName} ${nIngredient} ${nCode} ${nConcentration} ${nCategory} ${nDesc} ${nLegal}`;
 
     const allMatch = tokens.every((t) => combined.includes(t));
     if (!allMatch) continue;
@@ -314,6 +317,7 @@ export const MedicineQuickSearchPanel: React.FC<MedicineQuickSearchPanelProps> =
             <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
               {results.map(({ medicine: med, matchedByUsage }) => {
                 const stock = getStockBadge(med);
+                const legal = classifyMedicineLegalGroup(med);
                 const alreadyInRx = selectedMedicineIds.has(med.id);
                 return (
                   <div
@@ -323,6 +327,16 @@ export const MedicineQuickSearchPanel: React.FC<MedicineQuickSearchPanelProps> =
                     <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-bold text-slate-900">{med.name}</span>
+                        {legal.type === 'N' && (
+                          <span className="text-[11px] font-bold px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-300">
+                            {legal.shortTag}
+                          </span>
+                        )}
+                        {legal.type === 'H' && (
+                          <span className="text-[11px] font-bold px-1.5 py-0.5 rounded border bg-violet-50 text-violet-700 border-violet-300">
+                            {legal.shortTag}
+                          </span>
+                        )}
                         <span className="text-xs font-mono-tabular text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
                           {med.concentration}
                         </span>
@@ -553,6 +567,7 @@ export const MedicineLineCombobox: React.FC<MedicineLineComboboxProps> = ({
             <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
               {results.map(({ medicine: med }, idx) => {
                 const stock = getStockBadge(med);
+                const legal = classifyMedicineLegalGroup(med);
                 const isSelected = med.id === value;
                 const isHighlighted = idx === activeIndex;
                 return (
@@ -575,6 +590,16 @@ export const MedicineLineCombobox: React.FC<MedicineLineComboboxProps> = ({
                         <span className="text-sm font-semibold text-slate-900 truncate">
                           {med.name}
                         </span>
+                        {legal.type === 'N' && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-300 shrink-0">
+                            Đơn N
+                          </span>
+                        )}
+                        {legal.type === 'H' && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-violet-50 text-violet-700 border-violet-300 shrink-0">
+                            Đơn H
+                          </span>
+                        )}
                         <span className="text-xs font-mono-tabular text-slate-500 shrink-0">
                           ({med.concentration})
                         </span>

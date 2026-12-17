@@ -151,6 +151,7 @@ export interface Medicine {
   concentration: string;
   unit: string;
   category: string;
+  legalClassification?: PrescriptionTypeCode;
   stockQuantity: number;
   minThreshold: number;
   expiryDate: string; // YYYY-MM-DD
@@ -217,6 +218,10 @@ export interface Prescription {
   followUpAdvice?: string;
   purchaseDeadline?: string;
   contactPhone?: string;
+  treatmentBatch?: string;
+  batchDateRange?: string;
+  receiverName?: string;
+  receiverIdNumber?: string;
   acceptedBy: string;
   acceptedByName: string;
   acceptedAt?: Timestamp;
