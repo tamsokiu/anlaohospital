@@ -28,43 +28,51 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function userDocExists() {
-      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    // Tolerates minor Spanner/Enterprise commit-time skew around request.time
+    function isRecentServerTime(ts) {
+      return ts is timestamp && (
+        ts == request.time
+        || (ts >= request.time - duration.value(60, 's') && ts <= request.time + duration.value(60, 's'))
+      );
     }
 
-    function userDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-    }
-
-    function isActiveUser() {
-      return isSignedIn()
-        && userDocExists()
-        && userDoc().role in ['admin', 'doctor', 'pharmacist', 'manager']
-        && (!('isBlocked' in userDoc()) || userDoc().isBlocked != true)
+    function isActiveUserDoc(u) {
+      return u.role in ['admin', 'doctor', 'pharmacist', 'manager', 'receptionist']
+        && (!('isBlocked' in u) || u.isBlocked != true)
+        && (!('status' in u) || u.status == null || u.status == '' || u.status == 'active')
         && (
-          (('status' in userDoc()) && userDoc().status == 'active' && (!('isActive' in userDoc()) || userDoc().isActive == true))
-          || (!('status' in userDoc()) && ('isActive' in userDoc()) && userDoc().isActive == true)
+          (('isActive' in u) && u.isActive == true)
+          || (!('isActive' in u) && ('status' in u) && u.status == 'active')
         );
     }
 
+    // Single-read role check (1 get() instead of exists() + get() to stay well within Firestore's 20-call transaction limit)
+    function hasActiveUserRecord(roles) {
+      let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
+      return userDoc != null
+        && userDoc.data != null
+        && isActiveUserDoc(userDoc.data)
+        && userDoc.data.role in roles;
+    }
+
+    function hasActiveRole(roles) {
+      return isSignedIn() && hasActiveUserRecord(roles);
+    }
+
+    function isActiveUser() {
+      return hasActiveRole(['admin', 'doctor', 'pharmacist', 'manager', 'receptionist']);
+    }
+
     function isAdmin() {
-      return isActiveUser() && userDoc().role == 'admin';
+      return hasActiveRole(['admin']);
     }
 
     function isDoctor() {
-      return isActiveUser() && userDoc().role == 'doctor';
-    }
-
-    function isPharmacist() {
-      return isActiveUser() && userDoc().role == 'pharmacist';
-    }
-
-    function isManager() {
-      return isActiveUser() && userDoc().role == 'manager';
+      return hasActiveRole(['doctor']);
     }
 
     function isActiveStaff() {
-      return isAdmin() || isDoctor() || isPharmacist() || isManager();
+      return hasActiveRole(['admin', 'doctor', 'pharmacist', 'manager', 'receptionist']);
     }
 
     function isOwner(userId) {
@@ -75,10 +83,19 @@ service cloud.firestore {
       return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
     }
 
-    // 3. Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // Standard get() verification that the caller atomically locked the prescription to 'dispensed' (zero getAfter())
+    function isDispensedBySelf(rxId) {
+      let rxDoc = get(/databases/$(database)/documents/prescriptions/$(rxId));
+      return rxDoc != null
+        && rxDoc.data != null
+        && rxDoc.data.status == 'dispensed'
+        && rxDoc.data.dispensedBy == request.auth.uid;
+    }
+
+    // 3. Entity Validation Blueprints (Synchronized with firebase-blueprint.json & TT 26/2025 backward compatibility)
 
     function isValidUserRole(role) {
-      return role in ['admin', 'doctor', 'pharmacist', 'manager', 'pending'];
+      return role in ['admin', 'doctor', 'pharmacist', 'manager', 'receptionist', 'pending'];
     }
 
     function isValidUser(data, userId) {
@@ -159,6 +176,12 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    // Validates stock-only updates without rejecting untouched legacy/extended fields
+    function isValidMedicineStockUpdate(data) {
+      return data.stockQuantity is number && data.stockQuantity >= 0
+        && data.updatedAt is timestamp;
+    }
+
     function isValidStockMovement(data, medicineId, movementId) {
       return data.keys().hasAll([
         'id', 'medicineId', 'medicineCode', 'medicineName', 'type',
@@ -200,7 +223,14 @@ service cloud.firestore {
         'status', 'itemCount', 'totalQuantity', 'notes',
         'acceptedBy', 'acceptedByName', 'acceptedAt',
         'dispensedBy', 'dispensedByName', 'dispensedAt',
-        'pharmacistNote', 'isDemo', 'createdAt', 'updatedAt'
+        'pharmacistNote', 'isDemo', 'createdAt', 'updatedAt',
+        // Optional TT 26/2025 fields for full compatibility
+        'patientId', 'patientIdNumber', 'patientIdentityNumber', 'patientWeight',
+        'patientInsuranceCode', 'patientInsuranceNumber', 'patientAddress',
+        'guardianName', 'guardianPhone', 'prescriptionType',
+        'facilityCode', 'facilityName', 'facilityAddress', 'facilityPhone',
+        'dietAdvice', 'lifestyleAdvice', 'followUpDate', 'followUpAdvice',
+        'purchaseDeadline', 'purchaseDeadlineAdvice', 'contactPhone', 'prescriberTitle'
       ])
       && isValidId(data.id) && data.id == prescriptionId
       && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
@@ -222,14 +252,61 @@ service cloud.firestore {
       && data.notes is string && data.notes.size() <= 500
       && data.acceptedBy is string && data.acceptedBy.size() <= 128
       && data.acceptedByName is string && data.acceptedByName.size() <= 100
-      && (!('acceptedAt' in data) || data.acceptedAt is timestamp)
+      && (!('acceptedAt' in data) || data.acceptedAt == null || data.acceptedAt is timestamp)
       && data.dispensedBy is string && data.dispensedBy.size() <= 128
       && data.dispensedByName is string && data.dispensedByName.size() <= 100
-      && (!('dispensedAt' in data) || data.dispensedAt is timestamp)
+      && (!('dispensedAt' in data) || data.dispensedAt == null || data.dispensedAt is timestamp)
       && data.pharmacistNote is string && data.pharmacistNote.size() <= 500
       && data.isDemo is bool
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
+    }
+
+    // Base validator for prescription updates (does not fail on untouched historical/TT 26/2025 keys)
+    function isValidPrescriptionUpdateBase(data, prescriptionId) {
+      return (!('id' in data) || (isValidId(data.id) && data.id == prescriptionId))
+        && data.status in ['pending', 'processing', 'dispensed', 'cancelled']
+        && data.updatedAt is timestamp;
+    }
+
+    // Validates ONLY the 9 pharmacist-mutable workflow fields
+    function isValidPrescriptionWorkflowUpdate(data) {
+      return data.status in ['pending', 'processing', 'dispensed', 'cancelled']
+        && (!('acceptedBy' in data) || data.acceptedBy == null || (data.acceptedBy is string && data.acceptedBy.size() <= 128))
+        && (!('acceptedByName' in data) || data.acceptedByName == null || (data.acceptedByName is string && data.acceptedByName.size() <= 100))
+        && (!('acceptedAt' in data) || data.acceptedAt == null || data.acceptedAt is timestamp)
+        && (!('dispensedBy' in data) || data.dispensedBy == null || (data.dispensedBy is string && data.dispensedBy.size() <= 128))
+        && (!('dispensedByName' in data) || data.dispensedByName == null || (data.dispensedByName is string && data.dispensedByName.size() <= 100))
+        && (!('dispensedAt' in data) || data.dispensedAt == null || data.dispensedAt is timestamp)
+        && (!('pharmacistNote' in data) || data.pharmacistNote == null || (data.pharmacistNote is string && data.pharmacistNote.size() <= 500))
+        && data.updatedAt is timestamp;
+    }
+
+    // Validates ONLY the doctor-mutable fields on pending prescription edits
+    function isValidPrescriptionDoctorUpdate(data) {
+      return data.status in ['pending', 'cancelled']
+        && (!('patientId' in data) || (data.patientId is string && data.patientId.size() <= 128))
+        && (!('patientCode' in data) || (data.patientCode is string && data.patientCode.size() >= 1 && data.patientCode.size() <= 40))
+        && (!('patientName' in data) || (data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120))
+        && (!('patientIdNumber' in data) || (data.patientIdNumber is string && data.patientIdNumber.size() <= 32))
+        && (!('patientDob' in data) || (data.patientDob is string && data.patientDob.size() >= 1 && data.patientDob.size() <= 20))
+        && (!('patientWeight' in data) || (data.patientWeight is string && data.patientWeight.size() <= 16))
+        && (!('patientGender' in data) || data.patientGender in ['Nam', 'Nữ', 'Khác'])
+        && (!('patientInsuranceCode' in data) || (data.patientInsuranceCode is string && data.patientInsuranceCode.size() <= 32))
+        && (!('patientAddress' in data) || (data.patientAddress is string && data.patientAddress.size() <= 240))
+        && (!('patientPhone' in data) || (data.patientPhone is string && data.patientPhone.size() <= 24))
+        && (!('guardianName' in data) || (data.guardianName is string && data.guardianName.size() <= 120))
+        && (!('diagnosis' in data) || (data.diagnosis is string && data.diagnosis.size() >= 1 && data.diagnosis.size() <= 300))
+        && (!('department' in data) || (data.department is string && data.department.size() >= 1 && data.department.size() <= 100))
+        && (!('itemCount' in data) || (data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 50))
+        && (!('totalQuantity' in data) || (data.totalQuantity is number && data.totalQuantity >= 1))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('dietAdvice' in data) || (data.dietAdvice is string && data.dietAdvice.size() <= 300))
+        && (!('lifestyleAdvice' in data) || (data.lifestyleAdvice is string && data.lifestyleAdvice.size() <= 300))
+        && (!('followUpAdvice' in data) || (data.followUpAdvice is string && data.followUpAdvice.size() <= 200))
+        && (!('purchaseDeadline' in data) || (data.purchaseDeadline is string && data.purchaseDeadline.size() <= 160))
+        && (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 24))
+        && data.updatedAt is timestamp;
     }
 
     function isValidPrescriptionItem(data, itemId) {
@@ -240,7 +317,9 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'id', 'prescriptionId', 'doctorId', 'medicineId', 'medicineCode',
         'medicineName', 'concentration', 'unit', 'dosage', 'frequency',
-        'quantity', 'dispensedQuantity', 'note', 'isDemo', 'createdAt', 'updatedAt'
+        'quantity', 'dispensedQuantity', 'note', 'isDemo', 'createdAt', 'updatedAt',
+        // Optional TT 26/2025 item fields
+        'dosePerTime', 'timesPerDay', 'route', 'timing', 'durationDays', 'usageInstructions'
       ])
       && isValidId(data.id) && data.id == itemId
       && isValidId(data.prescriptionId)
@@ -258,6 +337,13 @@ service cloud.firestore {
       && data.isDemo is bool
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
+    }
+
+    // Validates prescriptionItem dispense updates without failing on untouched TT 26/2025 keys
+    function isValidPrescriptionItemUpdateBase(data, itemId) {
+      return (!('id' in data) || (isValidId(data.id) && data.id == itemId))
+        && data.dispensedQuantity is number && data.dispensedQuantity >= 0
+        && data.updatedAt is timestamp;
     }
 
     function isValidDispense(data, dispenseId) {
@@ -304,11 +390,55 @@ service cloud.firestore {
       && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
       && isValidUserRole(data.actorRole)
       && data.action is string && data.action.size() >= 1 && data.action.size() <= 60
-      && data.targetType in ['auth', 'prescription', 'medicine', 'dispense', 'user', 'system']
+      && data.targetType in ['auth', 'prescription', 'medicine', 'dispense', 'user', 'appointment', 'system']
       && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
       && data.details is string && data.details.size() >= 1 && data.details.size() <= 500
       && data.isDemo is bool
       && data.createdAt is timestamp;
+    }
+
+    function isValidAppointment(data, appointmentId) {
+      return data.keys().hasAll([
+        'id', 'ticketCode', 'source', 'status', 'fullName', 'phone',
+        'dob', 'gender', 'address', 'specialty', 'department', 'preferredDate',
+        'note', 'receptionNote', 'patientId', 'patientCode',
+        'receivedBy', 'receivedByName', 'doctorId', 'doctorName',
+        'prescriptionId', 'prescriptionCode', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id', 'ticketCode', 'source', 'status', 'fullName', 'phone',
+        'dob', 'gender', 'address', 'specialty', 'department', 'preferredDate',
+        'note', 'receptionNote', 'patientId', 'patientCode',
+        'receivedBy', 'receivedByName', 'receivedAt', 'forwardedAt',
+        'doctorId', 'doctorName', 'prescriptionId', 'prescriptionCode',
+        'completedAt', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id) && data.id == appointmentId
+      && data.ticketCode is string && data.ticketCode.size() >= 1 && data.ticketCode.size() <= 40
+      && data.source in ['homepage', 'walk_in']
+      && data.status in ['pending', 'checked_in', 'sent_to_doctor', 'completed', 'cancelled']
+      && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+      && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 24
+      && data.dob is string && data.dob.size() <= 20
+      && data.gender in ['Nam', 'Nữ', 'Khác']
+      && data.address is string && data.address.size() <= 240
+      && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 120
+      && data.department is string && data.department.size() <= 100
+      && data.preferredDate is string && data.preferredDate.size() <= 20
+      && data.note is string && data.note.size() <= 500
+      && data.receptionNote is string && data.receptionNote.size() <= 500
+      && data.patientId is string && data.patientId.size() <= 128
+      && data.patientCode is string && data.patientCode.size() <= 40
+      && data.receivedBy is string && data.receivedBy.size() <= 128
+      && data.receivedByName is string && data.receivedByName.size() <= 100
+      && (!('receivedAt' in data) || data.receivedAt == null || data.receivedAt is timestamp)
+      && (!('forwardedAt' in data) || data.forwardedAt == null || data.forwardedAt is timestamp)
+      && data.doctorId is string && data.doctorId.size() <= 128
+      && data.doctorName is string && data.doctorName.size() <= 100
+      && data.prescriptionId is string && data.prescriptionId.size() <= 128
+      && data.prescriptionCode is string && data.prescriptionCode.size() <= 40
+      && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
     }
 
     // 4. Collection Rules
@@ -318,8 +448,8 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
         && (
           isAdmin()
           || (isEmailVerified() && isOwner(userId) && incoming().isDemo == false
@@ -337,18 +467,29 @@ service cloud.firestore {
         );
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming(), userId)
         && incoming().uid == existing().uid
-        && incoming().email == existing().email
         && (!('isDemo' in existing()) || incoming().isDemo == existing().isDemo)
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().updatedAt)
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'role', 'status', 'isBlocked', 'staffCode', 'department', 'phone',
-            'avatarUrl', 'isActive', 'notificationsEnabled', 'updatedAt'
-          ]))
-          || (isOwner(userId) && isActiveUser() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'phone', 'department', 'avatarUrl', 'notificationsEnabled', 'updatedAt'
-          ]))
+          (incoming().email == existing().email
+            && isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'status', 'isBlocked', 'staffCode', 'department', 'phone',
+              'avatarUrl', 'isActive', 'notificationsEnabled', 'updatedAt'
+            ]))
+          || (incoming().email == existing().email
+            && isOwner(userId)
+            && isActiveUser()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'department', 'avatarUrl', 'notificationsEnabled', 'updatedAt'
+            ]))
+          || (isOwner(userId)
+            && isEmailVerified()
+            && request.auth.token.email is string
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'updatedAt'
+            ]))
         );
       allow delete: if isAdmin() && isValidId(userId) && existing().isDemo == true;
     }
@@ -357,202 +498,352 @@ service cloud.firestore {
     match /userInvites/{inviteId} {
       allow get: if isValidId(inviteId) && (
         isAdmin()
-        || (isEmailVerified() && (resource == null || existing().email == request.auth.token.email))
+        || (isEmailVerified() && (resource == null || existing().email.lower() == request.auth.token.email.lower()))
       );
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(inviteId) && isValidUserInvite(incoming(), inviteId)
         && incoming().createdBy == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt);
       allow update: if isAdmin() && isValidId(inviteId) && isValidUserInvite(incoming(), inviteId)
         && incoming().id == existing().id
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().updatedAt)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'role', 'staffCode', 'department', 'isActive', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(inviteId);
     }
 
+    // Hospital Settings (Read-only for active staff, Admin writable)
+    match /hospitalSettings/{settingId} {
+      allow get, list: if isSignedIn() && isActiveStaff();
+      allow create, update: if isAdmin() && isValidId(settingId)
+        && isRecentServerTime(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // Patients registry (Staff-scoped)
+    match /patients/{patientId} {
+      allow get, list: if isSignedIn() && isActiveStaff();
+      allow create, update: if isSignedIn() && isValidId(patientId)
+        && hasActiveRole(['admin', 'doctor', 'pharmacist', 'receptionist'])
+        && isRecentServerTime(incoming().updatedAt);
+      allow delete: if isAdmin() && isValidId(patientId);
+    }
+
+    // Appointments & Reception Intake Queue (Public homepage create only; staff-only reads/updates)
+    match /appointments/{appointmentId} {
+      allow get: if isSignedIn() && isValidId(appointmentId)
+        && hasActiveRole(['admin', 'receptionist', 'doctor', 'manager']);
+      allow list: if isSignedIn()
+        && hasActiveRole(['admin', 'receptionist', 'doctor', 'manager']);
+      allow create: if isValidId(appointmentId)
+        && isValidAppointment(incoming(), appointmentId)
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
+        && (
+          (incoming().source == 'homepage'
+            && incoming().status == 'pending'
+            && incoming().patientId == ''
+            && incoming().patientCode == ''
+            && incoming().receivedBy == ''
+            && incoming().receivedByName == ''
+            && incoming().doctorId == ''
+            && incoming().doctorName == ''
+            && incoming().prescriptionId == ''
+            && incoming().prescriptionCode == '')
+          || (isSignedIn()
+            && hasActiveRole(['receptionist', 'admin'])
+            && incoming().source == 'walk_in'
+            && incoming().status in ['checked_in', 'sent_to_doctor']
+            && incoming().receivedBy == request.auth.uid
+            && incoming().doctorId == ''
+            && incoming().prescriptionId == '')
+        );
+      allow update: if isSignedIn()
+        && isValidId(appointmentId)
+        && isValidAppointment(incoming(), appointmentId)
+        && incoming().id == existing().id
+        && incoming().ticketCode == existing().ticketCode
+        && incoming().source == existing().source
+        && incoming().createdAt == existing().createdAt
+        && isRecentServerTime(incoming().updatedAt)
+        && existing().status != 'completed'
+        && existing().status != 'cancelled'
+        && (
+          // Receptionist / Admin checks in patient, links patient record, forwards to doctor, or cancels
+          (hasActiveRole(['receptionist', 'admin'])
+            && incoming().status in ['checked_in', 'sent_to_doctor', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'fullName', 'phone', 'dob', 'gender', 'address',
+              'specialty', 'department', 'preferredDate', 'note', 'receptionNote',
+              'patientId', 'patientCode', 'receivedBy', 'receivedByName',
+              'receivedAt', 'forwardedAt', 'updatedAt'
+            ]))
+          // Doctor / Admin completes examination and links issued prescription
+          || (hasActiveRole(['doctor', 'admin'])
+            && existing().status == 'sent_to_doctor'
+            && incoming().status == 'completed'
+            && incoming().doctorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'doctorId', 'doctorName', 'prescriptionId',
+              'prescriptionCode', 'completedAt', 'updatedAt'
+            ]))
+        );
+      allow delete: if isAdmin() && isValidId(appointmentId);
+    }
+
+    // Prescription code uniqueness reservations (Doctor/Admin)
+    match /prescriptionCodes/{codeId} {
+      allow get: if isSignedIn() && isActiveStaff();
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(codeId)
+        && hasActiveRole(['doctor', 'admin']);
+      allow update, delete: if false;
+    }
+
+    // Patient lookup index (SHA-256 2-factor hash key get only; listing strictly forbidden)
+    match /patientLookupIndex/{lookupId} {
+      allow get: if lookupId.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create, update: if isSignedIn() && lookupId.matches('^[a-f0-9]{64}$')
+        && hasActiveRole(['admin', 'doctor', 'pharmacist']);
+      allow delete: if isAdmin() && isValidId(lookupId);
+    }
+
     // Medicines & Stock Movement Ledger
     match /medicines/{medicineId} {
-      allow get: if isValidId(medicineId) && isActiveStaff();
+      allow get: if isSignedIn() && isValidId(medicineId) && isActiveStaff();
       allow list: if isActiveStaff();
-      allow create: if isAdmin() && isValidId(medicineId) && isValidMedicine(incoming(), medicineId)
+      allow create: if isSignedIn() && isValidId(medicineId) && isValidMedicine(incoming(), medicineId)
         && incoming().createdBy == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(medicineId) && isValidMedicine(incoming(), medicineId)
-        && incoming().id == existing().id
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(medicineId)
+        && isValidMedicineStockUpdate(incoming())
+        && (!('id' in existing()) || incoming().id == existing().id)
+        && (!('createdBy' in existing()) || incoming().createdBy == existing().createdBy)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'code', 'name', 'activeIngredient', 'concentration', 'unit',
-            'category', 'stockQuantity', 'minThreshold', 'expiryDate',
-            'manufacturer', 'batchNumber', 'location', 'description',
-            'isActive', 'updatedAt'
-          ]))
-          || (isPharmacist() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (incoming().diff(existing()).affectedKeys().hasOnly([
             'stockQuantity', 'updatedAt'
-          ]))
+          ]) && hasActiveRole(['pharmacist', 'admin']))
+          || (isValidMedicine(incoming(), medicineId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'name', 'activeIngredient', 'concentration', 'unit',
+              'category', 'stockQuantity', 'minThreshold', 'expiryDate',
+              'manufacturer', 'batchNumber', 'location', 'description',
+              'isActive', 'updatedAt'
+            ]) && isAdmin())
         );
-      allow delete: if isAdmin() && isValidId(medicineId);
+      allow delete: if isValidId(medicineId) && isAdmin();
 
       match /movements/{movementId} {
-        allow get: if isValidId(medicineId) && isValidId(movementId) && isActiveStaff()
+        allow get: if isSignedIn() && isValidId(medicineId) && isValidId(movementId) && isActiveStaff()
           && exists(/databases/$(database)/documents/medicines/$(medicineId));
         allow list: if isValidId(medicineId) && isActiveStaff();
-        allow create: if (isAdmin() || isPharmacist())
+        allow create: if isSignedIn()
           && isValidId(medicineId) && isValidId(movementId)
           && isValidStockMovement(incoming(), medicineId, movementId)
-          && exists(/databases/$(database)/documents/medicines/$(medicineId))
-          && incoming().createdAt == request.time;
+          && isRecentServerTime(incoming().createdAt)
+          && hasActiveRole(['admin', 'pharmacist'])
+          && exists(/databases/$(database)/documents/medicines/$(medicineId));
         allow update, delete: if false;
       }
     }
 
+    // Collection-group read for historical medicines/{medicineId}/movements
+    match /{path=**}/movements/{movementId} {
+      allow list: if isSignedIn() && hasActiveRole(['admin', 'pharmacist', 'manager']);
+    }
+
+    // Consolidated Stock Movement Ledger (Pharmacist / Admin / Manager)
+    match /stockMovements/{movementId} {
+      allow get: if isSignedIn() && isValidId(movementId) && hasActiveRole(['admin', 'pharmacist', 'manager']);
+      allow list: if isSignedIn() && hasActiveRole(['admin', 'pharmacist', 'manager']);
+      allow create: if isSignedIn()
+        && isValidId(movementId)
+        && 'medicineId' in incoming()
+        && isValidId(incoming().medicineId)
+        && isValidStockMovement(incoming(), incoming().medicineId, movementId)
+        && isRecentServerTime(incoming().createdAt)
+        && hasActiveRole(['admin', 'pharmacist'])
+        && exists(/databases/$(database)/documents/medicines/$(incoming().medicineId));
+      allow update, delete: if false;
+    }
+
     // Prescriptions
     match /prescriptions/{prescriptionId} {
-      allow get: if isValidId(prescriptionId) && (
-        isAdmin() || isPharmacist() || isManager()
-        || (isDoctor() && existing().doctorId == request.auth.uid)
+      allow get: if isSignedIn() && isValidId(prescriptionId) && (
+        hasActiveRole(['admin', 'pharmacist', 'manager'])
+        || (existing().doctorId == request.auth.uid && isDoctor())
       );
-      allow list: if isAdmin() || isPharmacist() || isManager()
-        || (isDoctor() && resource.data.doctorId == request.auth.uid);
-      allow create: if (isDoctor() || isAdmin())
+      allow list: if isSignedIn() && (
+        hasActiveRole(['admin', 'pharmacist', 'manager'])
+        || (resource.data.doctorId == request.auth.uid && isDoctor())
+      );
+      allow create: if isSignedIn()
         && isValidId(prescriptionId)
         && isValidPrescription(incoming(), prescriptionId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
         && (
-          (isAdmin() && incoming().isDemo == true)
-          || (incoming().doctorId == request.auth.uid && incoming().status == 'pending' && incoming().acceptedBy == '' && incoming().dispensedBy == '')
+          (incoming().isDemo == true && isAdmin())
+          || (incoming().doctorId == request.auth.uid
+            && incoming().status == 'pending'
+            && incoming().acceptedBy == ''
+            && incoming().dispensedBy == ''
+            && hasActiveRole(['doctor', 'admin']))
         );
-      allow update: if isValidId(prescriptionId) && isValidPrescription(incoming(), prescriptionId)
-        && incoming().id == existing().id
-        && incoming().code == existing().code
-        && incoming().lookupCode == existing().lookupCode
-        && incoming().doctorId == existing().doctorId
-        && incoming().isDemo == existing().isDemo
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+      allow update: if isSignedIn() && isValidId(prescriptionId)
+        && isValidPrescriptionUpdateBase(incoming(), prescriptionId)
+        && (!('id' in existing()) || incoming().id == existing().id)
+        && (!('code' in existing()) || incoming().code == existing().code)
+        && (!('lookupCode' in existing()) || incoming().lookupCode == existing().lookupCode)
+        && (!('doctorId' in existing()) || incoming().doctorId == existing().doctorId)
+        && (!('isDemo' in existing()) || incoming().isDemo == existing().isDemo)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
+        && existing().status != 'dispensed' && existing().status != 'cancelled'
         && (
-          // Terminal state lock: dispensed/cancelled cannot be altered
-          (existing().status != 'dispensed' && existing().status != 'cancelled' && (
-            // Doctor (or Admin acting as prescriber) edits own pending prescription
-            ((isDoctor() || isAdmin()) && existing().doctorId == request.auth.uid && existing().status == 'pending'
-              && incoming().status in ['pending', 'cancelled']
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'patientCode', 'patientName', 'patientDob', 'patientGender',
-                'patientPhone', 'diagnosis', 'department', 'itemCount',
-                'totalQuantity', 'notes', 'status', 'updatedAt'
-              ]))
-            // Pharmacist accepts pending prescription
-            || ((isPharmacist() || isAdmin()) && existing().status == 'pending'
-              && incoming().status == 'processing'
-              && incoming().acceptedBy == request.auth.uid
-              && incoming().acceptedAt == request.time
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'acceptedBy', 'acceptedByName', 'acceptedAt', 'updatedAt'
-              ]))
-            // Pharmacist dispenses prescription (atomic with dispense doc)
-            || ((isPharmacist() || isAdmin()) && existing().status in ['pending', 'processing']
-              && incoming().status == 'dispensed'
-              && incoming().dispensedBy == request.auth.uid
-              && incoming().dispensedAt == request.time
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'acceptedBy', 'acceptedByName', 'acceptedAt',
-                'dispensedBy', 'dispensedByName', 'dispensedAt',
-                'pharmacistNote', 'updatedAt'
-              ]))
-            // Pharmacist or Admin cancels pending/processing prescription
-            || ((isPharmacist() || isAdmin()) && existing().status in ['pending', 'processing']
-              && incoming().status == 'cancelled'
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'pharmacistNote', 'updatedAt'
-              ]))
-          ))
+          // Doctor (or Admin acting as prescriber) edits own pending prescription
+          (existing().status == 'pending'
+            && existing().doctorId == request.auth.uid
+            && incoming().status in ['pending', 'cancelled']
+            && isValidPrescriptionDoctorUpdate(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'patientId', 'patientCode', 'patientName', 'patientIdNumber',
+              'patientDob', 'patientWeight', 'patientGender', 'patientInsuranceCode',
+              'patientAddress', 'patientPhone', 'guardianName', 'diagnosis',
+              'department', 'itemCount', 'totalQuantity', 'notes',
+              'dietAdvice', 'lifestyleAdvice', 'followUpAdvice',
+              'purchaseDeadline', 'contactPhone', 'status', 'updatedAt'
+            ])
+            && hasActiveRole(['doctor', 'admin']))
+          // Pharmacist accepts pending prescription
+          || (existing().status == 'pending'
+            && incoming().status == 'processing'
+            && incoming().acceptedBy == request.auth.uid
+            && isRecentServerTime(incoming().acceptedAt)
+            && isValidPrescriptionWorkflowUpdate(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'acceptedBy', 'acceptedByName', 'acceptedAt', 'updatedAt'
+            ])
+            && hasActiveRole(['pharmacist', 'admin']))
+          // Pharmacist locks prescription to dispensed (Step 1 of atomic 4-step workflow)
+          || (existing().status in ['pending', 'processing']
+            && incoming().status == 'dispensed'
+            && incoming().dispensedBy == request.auth.uid
+            && isRecentServerTime(incoming().dispensedAt)
+            && isValidPrescriptionWorkflowUpdate(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'acceptedBy', 'acceptedByName', 'acceptedAt',
+              'dispensedBy', 'dispensedByName', 'dispensedAt',
+              'pharmacistNote', 'updatedAt'
+            ])
+            && hasActiveRole(['pharmacist', 'admin']))
+          // Pharmacist or Admin cancels pending/processing prescription
+          || (existing().status in ['pending', 'processing']
+            && incoming().status == 'cancelled'
+            && isValidPrescriptionWorkflowUpdate(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'pharmacistNote', 'updatedAt'
+            ])
+            && hasActiveRole(['pharmacist', 'admin']))
         );
-      allow delete: if isValidId(prescriptionId) && (
-        (isAdmin() && existing().isDemo == true)
-        || ((isDoctor() || isAdmin()) && existing().doctorId == request.auth.uid && existing().status == 'pending')
+      allow delete: if isSignedIn() && isValidId(prescriptionId) && (
+        (existing().isDemo == true && isAdmin())
+        || (existing().doctorId == request.auth.uid && existing().status == 'pending' && hasActiveRole(['doctor', 'admin']))
       );
     }
 
     // Prescription Items (Linked to prescriptionId)
     match /prescriptionItems/{itemId} {
-      allow get: if isValidId(itemId) && (
-        isAdmin() || isPharmacist() || isManager()
-        || (isDoctor() && existing().doctorId == request.auth.uid)
+      allow get: if isSignedIn() && isValidId(itemId) && (
+        hasActiveRole(['admin', 'pharmacist', 'manager'])
+        || (existing().doctorId == request.auth.uid && isDoctor())
       );
-      allow list: if isAdmin() || isPharmacist() || isManager()
-        || (isDoctor() && resource.data.doctorId == request.auth.uid);
-      allow create: if (isDoctor() || isAdmin())
+      allow list: if isSignedIn() && (
+        hasActiveRole(['admin', 'pharmacist', 'manager'])
+        || (resource.data.doctorId == request.auth.uid && isDoctor())
+      );
+      allow create: if isSignedIn()
         && isValidId(itemId)
         && isValidPrescriptionItem(incoming(), itemId)
-        && existsAfter(/databases/$(database)/documents/prescriptions/$(incoming().prescriptionId))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
         && (
-          (isAdmin() && incoming().isDemo == true)
-          || (incoming().doctorId == request.auth.uid && incoming().dispensedQuantity == 0)
+          (incoming().isDemo == true && isAdmin())
+          || (incoming().doctorId == request.auth.uid && incoming().dispensedQuantity == 0 && hasActiveRole(['doctor', 'admin']))
+        )
+        && (
+          exists(/databases/$(database)/documents/prescriptions/$(incoming().prescriptionId))
+          || existsAfter(/databases/$(database)/documents/prescriptions/$(incoming().prescriptionId))
         );
-      allow update: if isValidId(itemId) && isValidPrescriptionItem(incoming(), itemId)
-        && incoming().id == existing().id
-        && incoming().prescriptionId == existing().prescriptionId
-        && incoming().doctorId == existing().doctorId
-        && incoming().isDemo == existing().isDemo
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+      allow update: if isSignedIn() && isValidId(itemId)
+        && isValidPrescriptionItemUpdateBase(incoming(), itemId)
+        && (!('id' in existing()) || incoming().id == existing().id)
+        && (!('prescriptionId' in existing()) || incoming().prescriptionId == existing().prescriptionId)
+        && (!('doctorId' in existing()) || incoming().doctorId == existing().doctorId)
+        && (!('isDemo' in existing()) || incoming().isDemo == existing().isDemo)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
         && (
-          ((isDoctor() || isAdmin()) && existing().doctorId == request.auth.uid
-            && get(/databases/$(database)/documents/prescriptions/$(existing().prescriptionId)).data.status == 'pending'
+          (existing().doctorId == request.auth.uid
+            && isValidPrescriptionItem(incoming(), itemId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'medicineId', 'medicineCode', 'medicineName', 'concentration',
               'unit', 'dosage', 'frequency', 'quantity', 'note', 'updatedAt'
-            ]))
-          || ((isPharmacist() || isAdmin())
-            && get(/databases/$(database)/documents/prescriptions/$(existing().prescriptionId)).data.status != 'dispensed'
-            && getAfter(/databases/$(database)/documents/prescriptions/$(existing().prescriptionId)).data.status == 'dispensed'
-            && incoming().dispensedQuantity <= existing().quantity
+            ])
+            && hasActiveRole(['doctor', 'admin'])
+            && get(/databases/$(database)/documents/prescriptions/$(existing().prescriptionId)).data.status == 'pending')
+          // Step 4 of dispensing: pharmacist records dispensedQuantity after locking prescription to dispensed (zero getAfter())
+          || (incoming().dispensedQuantity <= existing().quantity
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'dispensedQuantity', 'updatedAt'
-            ]))
+            ])
+            && hasActiveRole(['pharmacist', 'admin'])
+            && isDispensedBySelf(existing().prescriptionId))
         );
-      allow delete: if isValidId(itemId) && (
-        (isAdmin() && existing().isDemo == true)
-        || ((isDoctor() || isAdmin()) && existing().doctorId == request.auth.uid
+      allow delete: if isSignedIn() && isValidId(itemId) && (
+        (existing().isDemo == true && isAdmin())
+        || (existing().doctorId == request.auth.uid
+          && hasActiveRole(['doctor', 'admin'])
           && get(/databases/$(database)/documents/prescriptions/$(existing().prescriptionId)).data.status == 'pending')
       );
     }
 
-    // Dispenses (Pharmacist atomic dispense records)
+    // Dispenses (Deterministic 1-to-1 dispense record: disp_<prescriptionId>, zero getAfter())
     match /dispenses/{dispenseId} {
-      allow get: if isValidId(dispenseId) && (
-        isAdmin() || isPharmacist() || isManager()
-        || (isDoctor() && existing().doctorId == request.auth.uid)
+      allow get: if isSignedIn() && isValidId(dispenseId) && (
+        hasActiveRole(['admin', 'pharmacist', 'manager'])
+        || (existing().doctorId == request.auth.uid && isDoctor())
       );
-      allow list: if isAdmin() || isPharmacist() || isManager()
-        || (isDoctor() && resource.data.doctorId == request.auth.uid);
-      allow create: if (isPharmacist() || isAdmin())
+      allow list: if isSignedIn() && (
+        hasActiveRole(['admin', 'pharmacist', 'manager'])
+        || (resource.data.doctorId == request.auth.uid && isDoctor())
+      );
+      allow create: if isSignedIn()
         && isValidId(dispenseId)
         && isValidDispense(incoming(), dispenseId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt)
         && (
-          (isAdmin() && incoming().isDemo == true)
+          (incoming().isDemo == true && isAdmin())
           || (
-            incoming().pharmacistId == request.auth.uid
-            && incoming().dispensedAt == request.time
-            && get(/databases/$(database)/documents/prescriptions/$(incoming().prescriptionId)).data.status != 'dispensed'
-            && getAfter(/databases/$(database)/documents/prescriptions/$(incoming().prescriptionId)).data.status == 'dispensed'
+            dispenseId == 'disp_' + incoming().prescriptionId
+            && incoming().pharmacistId == request.auth.uid
+            && isRecentServerTime(incoming().dispensedAt)
+            && hasActiveRole(['pharmacist', 'admin'])
+            && isDispensedBySelf(incoming().prescriptionId)
           )
         );
       allow update: if false;
-      allow delete: if isAdmin() && isValidId(dispenseId) && existing().isDemo == true;
+      allow delete: if isValidId(dispenseId) && isAdmin() && existing().isDemo == true;
     }
 
     // Audit Logs (Admin read-only, immutable append-only by signed-in users)
@@ -561,7 +852,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isSignedIn() && isValidId(logId)
         && isValidAuditLog(incoming(), logId)
-        && incoming().createdAt == request.time;
+        && isRecentServerTime(incoming().createdAt);
       allow update, delete: if false;
     }
   }

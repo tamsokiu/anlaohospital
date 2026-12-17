@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  ArrowLeftRight,
   BarChart3,
   Bell,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   ClipboardCheck,
   FilePlus2,
   FileText,
+  Globe,
   History,
   LayoutDashboard,
   LogOut,
@@ -18,13 +20,16 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  Stethoscope,
+  UserCheck,
   UserCircle,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useHospitalData } from '../hooks/useHospitalData';
-import { ROLE_LABELS, type StaffRole } from '../types';
+import { subscribeAppointments } from '../services/appointmentService';
+import { ROLE_LABELS, type Appointment, type StaffRole } from '../types';
 import { getMedicineAlertLevel } from '../utils/format';
 
 interface NavItem {
@@ -40,6 +45,18 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Tổng quan',
     icon: <LayoutDashboard className="w-[18px] h-[18px]" />,
     roles: ['admin', 'doctor', 'pharmacist', 'manager'],
+  },
+  {
+    to: '/reception',
+    label: 'Tiếp nhận khám bệnh',
+    icon: <UserCheck className="w-[18px] h-[18px]" />,
+    roles: ['admin', 'receptionist'],
+  },
+  {
+    to: '/doctor-queue',
+    label: 'Bệnh nhân chờ khám',
+    icon: <Stethoscope className="w-[18px] h-[18px]" />,
+    roles: ['admin', 'doctor'],
   },
   {
     to: '/prescriptions',
@@ -64,6 +81,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Kho thuốc',
     icon: <Package className="w-[18px] h-[18px]" />,
     roles: ['admin', 'doctor', 'pharmacist', 'manager'],
+  },
+  {
+    to: '/medicines/history',
+    label: 'Lịch sử nhập/xuất kho',
+    icon: <ArrowLeftRight className="w-[18px] h-[18px]" />,
+    roles: ['admin', 'pharmacist', 'manager'],
   },
   {
     to: '/history',
@@ -93,10 +116,13 @@ const NAV_ITEMS: NavItem[] = [
 
 const ROUTE_BREADCRUMBS: Record<string, string> = {
   '/dashboard': 'Trang tổng quan',
+  '/reception': 'Tiếp nhận phiếu đặt lịch & Bệnh nhân',
+  '/doctor-queue': 'Bệnh nhân chờ khám',
   '/prescriptions': 'Danh sách đơn thuốc',
   '/prescriptions/create': 'Tạo đơn thuốc mới',
   '/dispensing': 'Tiếp nhận & Cấp phát thuốc',
   '/medicines': 'Quản lý kho thuốc',
+  '/medicines/history': 'Lịch sử nhập/xuất kho thuốc',
   '/history': 'Tra cứu lịch sử đơn thuốc',
   '/reports': 'Thống kê & Báo cáo',
   '/users': 'Quản lý tài khoản',
@@ -106,7 +132,7 @@ const ROUTE_BREADCRUMBS: Record<string, string> = {
 };
 
 export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { profile, effectiveRole, previewRole, setPreviewRole, logout, firebaseOffline } = useAuth();
+  const { profile, effectiveRole, logout, firebaseOffline } = useAuth();
   const { medicines, prescriptions } = useHospitalData();
   const location = useLocation();
   const navigate = useNavigate();
@@ -117,6 +143,19 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
   const [searchFocused, setSearchFocused] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+
+  useEffect(() => {
+    if (
+      effectiveRole !== 'admin' &&
+      effectiveRole !== 'receptionist' &&
+      effectiveRole !== 'doctor'
+    ) {
+      setAppointments([]);
+      return;
+    }
+    return subscribeAppointments(setAppointments, () => {});
+  }, [effectiveRole]);
 
   const visibleNavItems = useMemo(() => {
     if (!effectiveRole) return [];
@@ -132,6 +171,29 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const notifications = useMemo(() => {
     const list: Array<{ id: string; title: string; subtitle: string; to: string; tone: 'amber' | 'rose' | 'sky' }> = [];
+
+    const pendingBookings = appointments.filter((a) => a.status === 'pending').length;
+    if (pendingBookings > 0 && (effectiveRole === 'receptionist' || effectiveRole === 'admin')) {
+      list.push({
+        id: 'pending-bookings',
+        title: `${pendingBookings} phiếu đặt lịch khám mới từ Trang chủ`,
+        subtitle: 'Mở Quầy Tiếp nhận để xác nhận và lập hồ sơ bệnh nhân',
+        to: '/reception',
+        tone: 'amber',
+      });
+    }
+
+    const waitingPatients = appointments.filter((a) => a.status === 'sent_to_doctor').length;
+    if (waitingPatients > 0 && (effectiveRole === 'doctor' || effectiveRole === 'admin')) {
+      list.push({
+        id: 'waiting-patients',
+        title: `${waitingPatients} bệnh nhân đã tiếp nhận đang chờ khám`,
+        subtitle: 'Mở hàng đợi khám để tiếp nhận và kê đơn thuốc',
+        to: '/doctor-queue',
+        tone: 'sky',
+      });
+    }
+
     const pendingCount = prescriptions.filter((p) => p.status === 'pending').length;
     if (pendingCount > 0 && (effectiveRole === 'pharmacist' || effectiveRole === 'admin')) {
       list.push({
@@ -143,37 +205,39 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
       });
     }
 
-    medicines.forEach((m) => {
-      const level = getMedicineAlertLevel(m);
-      if (level === 'expired') {
-        list.push({
-          id: `exp-${m.id}`,
-          title: `${m.name} đã hết hạn`,
-          subtitle: `Mã ${m.code} · HSD ${m.expiryDate}`,
-          to: `/medicines/${m.id}`,
-          tone: 'rose',
-        });
-      } else if (level === 'out_of_stock') {
-        list.push({
-          id: `oos-${m.id}`,
-          title: `${m.name} đã hết tồn kho`,
-          subtitle: `Mã ${m.code} · Tồn: 0 ${m.unit}`,
-          to: `/medicines/${m.id}`,
-          tone: 'rose',
-        });
-      } else if (level === 'low_stock' || level === 'expiring_soon') {
-        list.push({
-          id: `warn-${m.id}`,
-          title: level === 'low_stock' ? `${m.name} sắp hết hàng` : `${m.name} sắp hết hạn`,
-          subtitle: `Mã ${m.code} · Tồn ${m.stockQuantity} ${m.unit} · HSD ${m.expiryDate}`,
-          to: `/medicines/${m.id}`,
-          tone: 'amber',
-        });
-      }
-    });
+    if (effectiveRole !== 'receptionist') {
+      medicines.forEach((m) => {
+        const level = getMedicineAlertLevel(m);
+        if (level === 'expired') {
+          list.push({
+            id: `exp-${m.id}`,
+            title: `${m.name} đã hết hạn`,
+            subtitle: `Mã ${m.code} · HSD ${m.expiryDate}`,
+            to: `/medicines/${m.id}`,
+            tone: 'rose',
+          });
+        } else if (level === 'out_of_stock') {
+          list.push({
+            id: `oos-${m.id}`,
+            title: `${m.name} đã hết tồn kho`,
+            subtitle: `Mã ${m.code} · Tồn: 0 ${m.unit}`,
+            to: `/medicines/${m.id}`,
+            tone: 'rose',
+          });
+        } else if (level === 'low_stock' || level === 'expiring_soon') {
+          list.push({
+            id: `warn-${m.id}`,
+            title: level === 'low_stock' ? `${m.name} sắp hết hàng` : `${m.name} sắp hết hạn`,
+            subtitle: `Mã ${m.code} · Tồn ${m.stockQuantity} ${m.unit} · HSD ${m.expiryDate}`,
+            to: `/medicines/${m.id}`,
+            tone: 'amber',
+          });
+        }
+      });
+    }
 
     return list.slice(0, 8);
-  }, [medicines, prescriptions, effectiveRole]);
+  }, [appointments, medicines, prescriptions, effectiveRole]);
 
   const quickResults = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();
@@ -198,12 +262,11 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
     <div className="flex flex-col h-full bg-white border-r border-slate-200 select-none">
       <div className="h-16 flex items-center justify-between px-4 border-b border-slate-200 shrink-0">
         <Link to="/dashboard" className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+          <div className="w-9 h-9 rounded-full border border-slate-200 bg-white p-0.5 flex items-center justify-center overflow-hidden shrink-0">
             <img
-              src="/src/assets/images/hospital_emblem_1797348746315.jpg"
+              src="/assets/aistudio/759253931_122100941169407927_8151425816160383474_n_c454896d.jpg"
               alt="An Lao Hospital"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain"
             />
           </div>
           {!collapsed && (
@@ -238,7 +301,7 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
           <NavLink
             key={item.to}
             to={item.to}
-            end={item.to === '/prescriptions'}
+            end={item.to === '/prescriptions' || item.to === '/medicines'}
             onClick={() => setMobileMenuOpen(false)}
             title={collapsed ? item.label : undefined}
             className={({ isActive }) =>
@@ -256,28 +319,16 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
       </nav>
 
       <div className="p-3 border-t border-slate-200 space-y-2 shrink-0">
-        {profile?.role === 'admin' && !collapsed && (
-          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Xem trước vai trò (Admin)
-            </label>
-            <select
-              value={previewRole ?? 'admin'}
-              onChange={(e) => {
-                const val = e.target.value as StaffRole;
-                setPreviewRole(val === 'admin' ? null : val);
-                navigate('/dashboard');
-              }}
-              className="w-full text-xs font-medium bg-white border border-slate-200 rounded-md px-2 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-            >
-              <option value="admin">Quản trị viên (Admin)</option>
-              <option value="doctor">Bác sĩ điều trị</option>
-              <option value="pharmacist">Nhân viên dược</option>
-              <option value="manager">Quản lý khoa/phòng</option>
-            </select>
-          </div>
-        )}
 
+        <Link
+          to="/"
+          onClick={() => setMobileMenuOpen(false)}
+          className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 transition-colors whitespace-nowrap"
+          title={collapsed ? 'Trang chủ bệnh viện' : undefined}
+        >
+          <Globe className="w-[18px] h-[18px] shrink-0" />
+          {!collapsed && <span>Trang chủ bệnh viện</span>}
+        </Link>
         <NavLink
           to="/profile"
           onClick={() => setMobileMenuOpen(false)}
@@ -561,28 +612,13 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
           </div>
         </header>
 
-        {/* Banner when Admin is previewing another role or Firebase offline */}
+        {/* Banner when Firebase is offline */}
         {firebaseOffline && (
           <div className="bg-rose-50 border-b border-rose-200 px-6 py-2.5 flex items-center gap-2 text-xs text-rose-800 no-print">
             <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
             <span>
               Không thể kết nối tới máy chủ Firestore. Vui lòng kiểm tra cấu hình mạng hoặc Firebase.
             </span>
-          </div>
-        )}
-
-        {profile?.role === 'admin' && previewRole && (
-          <div className="bg-sky-50 border-b border-sky-200 px-6 py-2 flex items-center justify-between gap-4 text-xs text-sky-900 no-print">
-            <span>
-              Bạn đang xem giao diện ở chế độ kiểm thử vai trò: <strong>{ROLE_LABELS[previewRole]}</strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => setPreviewRole(null)}
-              className="font-semibold text-sky-700 hover:underline whitespace-nowrap"
-            >
-              Quay lại quyền Admin
-            </button>
           </div>
         )}
 

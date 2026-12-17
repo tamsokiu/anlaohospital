@@ -1,4 +1,4 @@
-import { auth } from './config';
+import { auth, FIREBASE_PROJECT_ID } from './config';
 
 export enum OperationType {
   CREATE = 'create',
@@ -75,6 +75,13 @@ export function extractFriendlyFirebaseError(error: unknown): string {
   if (raw.includes('the client is offline')) {
     return 'Không thể kết nối máy chủ Firebase. Vui lòng kiểm tra kết nối mạng.';
   }
+  if (raw.includes('auth/unauthorized-domain')) {
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+    return `Tên miền hiện tại (${currentHost || 'preview domain'}) chưa được thêm vào Authorized domains của dự án ${FIREBASE_PROJECT_ID} trong Firebase Authentication → Settings.`;
+  }
+  if (raw.includes('auth/popup-blocked')) {
+    return 'Trình duyệt đã chặn cửa sổ đăng nhập Google (popup). Vui lòng cho phép popup rồi thử lại.';
+  }
   if (raw.includes('auth/popup-closed-by-user')) {
     return 'Cửa sổ đăng nhập Google đã bị đóng trước khi hoàn tất.';
   }
@@ -84,8 +91,17 @@ export function extractFriendlyFirebaseError(error: unknown): string {
   if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password') || raw.includes('auth/user-not-found')) {
     return 'Email hoặc mật khẩu không chính xác.';
   }
+  if (raw.includes('auth/email-already-in-use')) {
+    return 'Địa chỉ email này đã được sử dụng cho một tài khoản khác.';
+  }
+  if (raw.includes('auth/invalid-email')) {
+    return 'Định dạng địa chỉ email không hợp lệ.';
+  }
+  if (raw.includes('auth/weak-password')) {
+    return 'Mật khẩu quá yếu. Vui lòng nhập mật khẩu có tối thiểu 6 ký tự.';
+  }
   if (raw.includes('auth/requires-recent-login')) {
-    return 'Vui lòng đăng nhập lại gần đây trước khi thực hiện đổi mật khẩu.';
+    return 'Phiên đăng nhập đã lâu. Vui lòng đăng xuất và đăng nhập lại trước khi thay đổi email hoặc mật khẩu.';
   }
   return raw;
 }

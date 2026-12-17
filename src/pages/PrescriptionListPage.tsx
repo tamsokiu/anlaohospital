@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpDown, Edit3, Eye, FilePlus2, Printer, Search } from 'lucide-react';
+import { ArrowUpDown, Edit3, Eye, FileDown, FilePlus2, Printer, Search } from 'lucide-react';
 import { DataTablePagination } from '../components/DataTablePagination';
 import { EmptyState } from '../components/EmptyState';
 import { TableSkeleton } from '../components/LoadingSpinner';
@@ -188,10 +188,13 @@ export const PrescriptionListPage: React.FC = () => {
 
                   return (
                     <tr key={rx.id} className="hover:bg-slate-50/75 transition-colors">
-                      <td className="py-3 px-4 font-mono-tabular font-semibold text-sky-700 whitespace-nowrap">
-                        <Link to={`/prescriptions/${rx.id}`} className="hover:underline">
+                      <td className="py-3 px-4 font-mono-tabular whitespace-nowrap">
+                        <Link to={`/prescriptions/${rx.id}`} className="font-semibold text-sky-700 hover:underline">
                           {rx.code}
                         </Link>
+                        <div className="text-[11px] text-slate-500 font-sans">
+                          Mẫu {rx.prescriptionType || 'C'} · TT 26/2025
+                        </div>
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900">{rx.patientName}</div>
@@ -217,7 +220,7 @@ export const PrescriptionListPage: React.FC = () => {
                           <Link
                             to={`/prescriptions/${rx.id}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50"
-                            title="Xem chi tiết"
+                            title="Xem chi tiết & Xuất PDF"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             Chi tiết
@@ -232,6 +235,14 @@ export const PrescriptionListPage: React.FC = () => {
                               Sửa
                             </Link>
                           )}
+                          <Link
+                            to={`/prescriptions/${rx.id}?pdf=1`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-sky-700 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100"
+                            title="Xuất đơn thuốc ra file PDF"
+                          >
+                            <FileDown className="w-3.5 h-3.5" />
+                            PDF
+                          </Link>
                           <Link
                             to={`/prescriptions/${rx.id}?print=1`}
                             className="inline-flex items-center justify-center p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50"

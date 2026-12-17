@@ -8,7 +8,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager", "pending"] },
+        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager", "receptionist", "pending"] },
         "status": { "type": "string", "enum": ["pending", "active", "blocked"] },
         "isBlocked": { "type": "boolean" },
         "staffCode": { "type": "string", "maxLength": 32 },
@@ -31,7 +31,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager"] },
+        "role": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager", "receptionist"] },
         "staffCode": { "type": "string", "maxLength": 32 },
         "department": { "type": "string", "maxLength": 100 },
         "isActive": { "type": "boolean" },
@@ -98,11 +98,22 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "code": { "type": "string", "minLength": 1, "maxLength": 40 },
         "lookupCode": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "prescriptionType": { "type": "string", "enum": ["C", "N", "H"] },
+        "facilityCode": { "type": "string", "maxLength": 10 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "facilityAddress": { "type": "string", "maxLength": 240 },
+        "facilityPhone": { "type": "string", "maxLength": 24 },
+        "patientId": { "type": "string", "maxLength": 128 },
         "patientCode": { "type": "string", "minLength": 1, "maxLength": 40 },
         "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "patientIdNumber": { "type": "string", "maxLength": 32 },
         "patientDob": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "patientWeight": { "type": "string", "maxLength": 16 },
         "patientGender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "patientInsuranceCode": { "type": "string", "maxLength": 32 },
+        "patientAddress": { "type": "string", "maxLength": 240 },
         "patientPhone": { "type": "string", "maxLength": 24 },
+        "guardianName": { "type": "string", "maxLength": 120 },
         "diagnosis": { "type": "string", "minLength": 1, "maxLength": 300 },
         "doctorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "doctorCode": { "type": "string", "minLength": 1, "maxLength": 40 },
@@ -113,6 +124,11 @@
         "itemCount": { "type": "number" },
         "totalQuantity": { "type": "number" },
         "notes": { "type": "string", "maxLength": 500 },
+        "dietAdvice": { "type": "string", "maxLength": 300 },
+        "lifestyleAdvice": { "type": "string", "maxLength": 300 },
+        "followUpAdvice": { "type": "string", "maxLength": 200 },
+        "purchaseDeadline": { "type": "string", "maxLength": 160 },
+        "contactPhone": { "type": "string", "maxLength": 24 },
         "acceptedBy": { "type": "string", "maxLength": 128 },
         "acceptedByName": { "type": "string", "maxLength": 100 },
         "acceptedAt": { "type": "string", "format": "date-time" },
@@ -128,7 +144,7 @@
     },
     "PrescriptionItem": {
       "title": "PrescriptionItem",
-      "description": "Chi tiết từng thuốc trong đơn thuốc, liên kết qua prescriptionId",
+      "description": "Chi tiết từng thuốc trong đơn thuốc theo Phụ lục I Thông tư 26/2025/TT-BYT, liên kết qua prescriptionId",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -141,6 +157,9 @@
         "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
         "dosage": { "type": "string", "minLength": 1, "maxLength": 120 },
         "frequency": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "route": { "type": "string", "maxLength": 60 },
+        "timing": { "type": "string", "maxLength": 100 },
+        "durationDays": { "type": "string", "maxLength": 40 },
         "quantity": { "type": "number" },
         "dispensedQuantity": { "type": "number" },
         "note": { "type": "string", "maxLength": 300 },
@@ -149,6 +168,56 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "prescriptionId", "doctorId", "medicineId", "medicineCode", "medicineName", "concentration", "unit", "dosage", "frequency", "quantity", "dispensedQuantity", "note", "isDemo", "createdAt", "updatedAt"]
+    },
+    "Patient": {
+      "title": "Patient",
+      "description": "Hồ sơ người bệnh phục vụ kê đơn thuốc điện tử theo Thông tư 26/2025/TT-BYT",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "idNumber": { "type": "string", "maxLength": 32 },
+        "dob": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "gender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "weight": { "type": "string", "maxLength": 16 },
+        "insuranceCode": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "isDemo": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientCode", "fullName", "idNumber", "dob", "gender", "weight", "insuranceCode", "address", "phone", "guardianName", "isDemo", "createdBy", "createdAt", "updatedAt"]
+    },
+    "HospitalConfig": {
+      "title": "HospitalConfig",
+      "description": "Cấu hình thông tin cơ sở khám bệnh, chữa bệnh và mã cơ sở được cấp",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "facilityCode": { "type": "string", "maxLength": 10 },
+        "facilityName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "facilityAddress": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "facilityPhone": { "type": "string", "maxLength": 24 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "facilityCode", "facilityName", "facilityAddress", "facilityPhone", "updatedBy", "updatedAt"]
+    },
+    "PrescriptionCode": {
+      "title": "PrescriptionCode",
+      "description": "Chỉ mục khóa mã đơn thuốc duy nhất toàn bệnh viện",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prescriptionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prescriptionId", "doctorId", "createdAt"]
     },
     "Dispense": {
       "title": "Dispense",
@@ -183,15 +252,94 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "actorRole": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager", "pending"] },
+        "actorRole": { "type": "string", "enum": ["admin", "doctor", "pharmacist", "manager", "receptionist", "pending"] },
         "action": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "targetType": { "type": "string", "enum": ["auth", "prescription", "medicine", "dispense", "user", "system"] },
+        "targetType": { "type": "string", "enum": ["auth", "prescription", "medicine", "dispense", "user", "appointment", "system"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "details": { "type": "string", "minLength": 1, "maxLength": 500 },
         "isDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorId", "actorName", "actorRole", "action", "targetType", "targetId", "details", "isDemo", "createdAt"]
+    },
+    "PatientLookupIndex": {
+      "title": "PatientLookupIndex",
+      "description": "Bản chiếu đơn thuốc chỉ mục bằng mã băm SHA-256 đa yếu tố phục vụ bệnh nhân tra cứu (không cho phép truy vấn danh sách)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "prescriptionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "prescriptionType": { "type": "string", "enum": ["C", "N", "H"] },
+        "facilityCode": { "type": "string", "maxLength": 10 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "facilityAddress": { "type": "string", "maxLength": 240 },
+        "facilityPhone": { "type": "string", "maxLength": 24 },
+        "patientCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "patientIdNumber": { "type": "string", "maxLength": 32 },
+        "patientDob": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "patientWeight": { "type": "string", "maxLength": 16 },
+        "patientGender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "patientInsuranceCode": { "type": "string", "maxLength": 32 },
+        "patientAddress": { "type": "string", "maxLength": 240 },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "doctorCode": { "type": "string", "maxLength": 40 },
+        "doctorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "diagnosis": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "processing", "dispensed", "cancelled"] },
+        "prescribedAtIso": { "type": "string", "maxLength": 40 },
+        "dispensedAtIso": { "type": "string", "maxLength": 40 },
+        "acceptedByName": { "type": "string", "maxLength": 100 },
+        "dispensedByName": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "dietAdvice": { "type": "string", "maxLength": 300 },
+        "lifestyleAdvice": { "type": "string", "maxLength": 300 },
+        "followUpAdvice": { "type": "string", "maxLength": 200 },
+        "purchaseDeadline": { "type": "string", "maxLength": 160 },
+        "contactPhone": { "type": "string", "maxLength": 24 },
+        "pharmacistNote": { "type": "string", "maxLength": 500 },
+        "items": { "type": "array", "description": "Danh sách tối đa 50 thuốc trong đơn" },
+        "isDemo": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prescriptionId", "code", "patientCode", "patientName", "patientDob", "patientGender", "department", "doctorName", "diagnosis", "status", "items", "isDemo", "updatedAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Phiếu đặt lịch khám trực tuyến từ trang chủ hoặc tiếp nhận trực tiếp tại quầy lễ tân, chuyển sang bác sĩ khám và kê đơn",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "source": { "type": "string", "enum": ["homepage", "walk_in"] },
+        "status": { "type": "string", "enum": ["pending", "checked_in", "sent_to_doctor", "completed", "cancelled"] },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "dob": { "type": "string", "maxLength": 20 },
+        "gender": { "type": "string", "enum": ["Nam", "Nữ", "Khác"] },
+        "address": { "type": "string", "maxLength": 240 },
+        "specialty": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "maxLength": 100 },
+        "preferredDate": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 500 },
+        "receptionNote": { "type": "string", "maxLength": 500 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientCode": { "type": "string", "maxLength": 40 },
+        "receivedBy": { "type": "string", "maxLength": 128 },
+        "receivedByName": { "type": "string", "maxLength": 100 },
+        "receivedAt": { "type": "string", "format": "date-time" },
+        "forwardedAt": { "type": "string", "format": "date-time" },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorName": { "type": "string", "maxLength": 100 },
+        "prescriptionId": { "type": "string", "maxLength": 128 },
+        "prescriptionCode": { "type": "string", "maxLength": 40 },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ticketCode", "source", "status", "fullName", "phone", "dob", "gender", "address", "specialty", "department", "preferredDate", "note", "receptionNote", "patientId", "patientCode", "receivedBy", "receivedByName", "doctorId", "doctorName", "prescriptionId", "prescriptionCode", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -203,6 +351,14 @@
       "schema": { "$ref": "#/entities/UserInvite" },
       "description": "Danh sách phân quyền khởi tạo trước bởi Admin"
     },
+    "/hospitalSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/HospitalConfig" },
+      "description": "Cấu hình cơ sở khám chữa bệnh và mã cơ sở theo Thông tư 26/2025/TT-BYT"
+    },
+    "/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/Patient" },
+      "description": "Danh sách hồ sơ người bệnh nội bộ bệnh viện"
+    },
     "/medicines/{medicineId}": {
       "schema": { "$ref": "#/entities/Medicine" },
       "description": "Danh mục thuốc và tồn kho hiện tại"
@@ -211,9 +367,17 @@
       "schema": { "$ref": "#/entities/StockMovement" },
       "description": "Sổ cái biến động nhập/xuất/cấp phát tồn kho theo từng thuốc"
     },
+    "/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Sổ cái tổng hợp lịch sử nhập/xuất/cấp phát/kiểm kê kho thuốc toàn bệnh viện cho dược sĩ và quản lý"
+    },
     "/prescriptions/{prescriptionId}": {
       "schema": { "$ref": "#/entities/Prescription" },
-      "description": "Danh sách đơn thuốc điện tử"
+      "description": "Danh sách đơn thuốc điện tử theo Thông tư 26/2025/TT-BYT"
+    },
+    "/prescriptionCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/PrescriptionCode" },
+      "description": "Khóa chống trùng lặp mã đơn thuốc toàn viện"
     },
     "/prescriptionItems/{itemId}": {
       "schema": { "$ref": "#/entities/PrescriptionItem" },
@@ -226,6 +390,14 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Nhật ký hoạt động hệ thống chỉ Admin được xem và bất biến"
+    },
+    "/patientLookupIndex/{lookupHash}": {
+      "schema": { "$ref": "#/entities/PatientLookupIndex" },
+      "description": "Chỉ mục tra cứu bệnh nhân khóa bằng mã băm SHA-256 đa yếu tố (chỉ cho phép get đúng mã băm, cấm list)"
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Phiếu đặt lịch khám từ trang chủ và hồ sơ tiếp nhận chuyển sang bác sĩ khám"
     }
   }
 }

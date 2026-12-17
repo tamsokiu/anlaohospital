@@ -50,14 +50,69 @@ export function emailToInviteId(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
 }
 
-export function generatePrescriptionCode(): string {
+export function formatVietnamesePrescriptionDate(ts?: Timestamp | Date | null): {
+  day: string;
+  month: string;
+  year: string;
+  text: string;
+} {
+  const date =
+    ts instanceof Date
+      ? ts
+      : ts && typeof ts.toDate === 'function'
+        ? ts.toDate()
+        : new Date();
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = String(date.getFullYear());
+  return {
+    day,
+    month,
+    year,
+    text: `Ngày ${day} tháng ${month} năm ${year}`,
+  };
+}
+
+export const UNCONFIGURED_FACILITY_CODE = '00000';
+
+/**
+ * Generates prescription code following Phụ lục I – Thông tư 26/2025/TT-BYT:
+ * [5 chars facility code]-[7 chars unique random alphanumeric]-[1 char type: C|N|H]
+ * Note: Only 'C' (Đơn thuốc khác) is enabled until N/H clinical workflows are deployed.
+ */
+export function generatePrescriptionCode(
+  facilityCode = '',
+  prescriptionType: 'C' = 'C'
+): string {
+  const cleanFacility = (facilityCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const prefix =
+    cleanFacility.length === 5
+      ? cleanFacility
+      : UNCONFIGURED_FACILITY_CODE;
+
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let random7 = '';
+  const bytes = new Uint8Array(7);
+  crypto.getRandomValues(bytes);
+  for (let i = 0; i < 7; i++) {
+    random7 += chars[bytes[i] % chars.length];
+  }
+
+  return `${prefix}-${random7}-${prescriptionType}`;
+}
+
+export function generatePatientCode(): string {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
-  const timePart = String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
-  return `DT-${y}${m}${d}-${timePart}${rand}`;
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const chars = '0123456789';
+  let suffix = '';
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  for (let i = 0; i < 4; i++) {
+    suffix += chars[bytes[i] % chars.length];
+  }
+  return `BN-${yy}${mm}${suffix}`;
 }
 
 export function generateLookupCode(): string {

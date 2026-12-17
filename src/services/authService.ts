@@ -7,6 +7,7 @@ import {
   signInWithPopup,
   signOut,
   updatePassword,
+  verifyBeforeUpdateEmail,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
@@ -59,6 +60,7 @@ export function normalizeUserDoc(raw: Partial<HospitalUser>, fallbackUid: string
     raw.role === 'doctor' ||
     raw.role === 'pharmacist' ||
     raw.role === 'manager' ||
+    raw.role === 'receptionist' ||
     raw.role === 'pending'
       ? raw.role
       : 'pending';
@@ -235,4 +237,64 @@ export async function changeUserPassword(currentPassword: string, newPassword: s
   const cred = EmailAuthProvider.credential(currentUser.email, currentPassword);
   await reauthenticateWithCredential(currentUser, cred);
   await updatePassword(currentUser, newPassword);
+}
+
+const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function requestOwnEmailChange(
+  user: HospitalUser,
+  currentPassword: string,
+  newEmail: string
+): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Không tìm thấy phiên đăng nhập.');
+  }
+  const hasPasswordProvider = currentUser.providerData.some((p) => p.providerId === 'password');
+  if (!hasPasswordProvider) {
+    throw new Error(
+      'Tài khoản đang dùng Đăng nhập Google nên không thể đổi email trực tiếp tại đây. Hãy liên hệ Admin để chuyển phân quyền sang email Google mới.'
+    );
+  }
+  if (!currentUser.email) {
+    throw new Error('Tài khoản hiện tại chưa có email hợp lệ.');
+  }
+
+  const normalizedNew = newEmail.trim().toLowerCase();
+  if (!BASIC_EMAIL_REGEX.test(normalizedNew) || normalizedNew.length > BLUEPRINT_LIMITS.EMAIL_MAX) {
+    throw new Error('Địa chỉ email mới không hợp lệ.');
+  }
+  if (normalizedNew === currentUser.email.trim().toLowerCase()) {
+    throw new Error('Email mới phải khác với email đăng nhập hiện tại.');
+  }
+
+  const cred = EmailAuthProvider.credential(currentUser.email, currentPassword);
+  await reauthenticateWithCredential(currentUser, cred);
+  await verifyBeforeUpdateEmail(currentUser, normalizedNew);
+
+  await createAuditLog({
+    actorId: user.uid,
+    actorName: user.displayName,
+    actorRole: user.role,
+    action: 'REQUEST_SELF_EMAIL_CHANGE',
+    targetType: 'user',
+    targetId: user.uid,
+    details: `Yêu cầu xác minh đổi email đăng nhập từ ${currentUser.email} sang ${normalizedNew}`,
+  }).catch(() => {});
+
+  return normalizedNew;
+}
+
+export async function syncOwnVerifiedEmail(uid: string, verifiedEmail: string): Promise<void> {
+  const normalized = clampString(verifiedEmail.trim().toLowerCase(), BLUEPRINT_LIMITS.EMAIL_MAX);
+  if (!normalized) return;
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      email: normalized,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }

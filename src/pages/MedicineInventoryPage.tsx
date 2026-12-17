@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowUpFromLine,
   Edit3,
   Eye,
+  PackagePlus,
   Plus,
   Search,
   Trash2,
@@ -23,6 +25,7 @@ import {
   createMedicine,
   deleteMedicine,
   recordStockMovement,
+  seedHospitalCatalog100,
   updateMedicineDetails,
   type MedicineFormInput,
 } from '../services/medicineService';
@@ -55,8 +58,10 @@ export const MedicineInventoryPage: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [alertFilter, setAlertFilter] = useState<'all' | MedicineAlertLevel>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [seedingCatalog, setSeedingCatalog] = useState(false);
 
   // Add/Edit modal
   const [medModalOpen, setMedModalOpen] = useState(false);
@@ -74,6 +79,14 @@ export const MedicineInventoryPage: React.FC = () => {
 
   const isAdminRole = effectiveRole === 'admin';
   const canAdjustStock = effectiveRole === 'admin' || effectiveRole === 'pharmacist';
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    medicines.forEach((m) => {
+      if (m.category) set.add(m.category);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [medicines]);
 
   const stats = useMemo(() => {
     let totalUnits = 0;
@@ -98,15 +111,17 @@ export const MedicineInventoryPage: React.FC = () => {
     return medicines.filter((m) => {
       const level = getMedicineAlertLevel(m);
       if (alertFilter !== 'all' && level !== alertFilter) return false;
+      if (categoryFilter !== 'all' && m.category !== categoryFilter) return false;
       if (!q) return true;
       return (
         m.code.toLowerCase().includes(q) ||
         m.name.toLowerCase().includes(q) ||
         m.activeIngredient.toLowerCase().includes(q) ||
-        m.category.toLowerCase().includes(q)
+        m.category.toLowerCase().includes(q) ||
+        (m.description ?? '').toLowerCase().includes(q)
       );
     });
-  }, [medicines, search, alertFilter]);
+  }, [medicines, search, alertFilter, categoryFilter]);
 
   const paginated = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -218,25 +233,75 @@ export const MedicineInventoryPage: React.FC = () => {
     }
   };
 
+  const handleSeedCatalog100 = async () => {
+    if (!profile) return;
+    const ok = await confirm({
+      title: 'Nạp danh mục 100 thuốc thiết yếu bệnh viện',
+      message:
+        'Hệ thống sẽ thêm danh mục 100 loại thuốc cần thiết trong bệnh viện (Kháng sinh, Tim mạch, Nội tiết, Tiêu hóa, Hô hấp, Cấp cứu...) kèm chức năng điều trị của từng loại vào Firestore. Các thuốc đã tồn tại sẽ được bỏ qua tự động.',
+      confirmLabel: 'Nạp 100 thuốc vào kho',
+    });
+    if (!ok) return;
+
+    setSeedingCatalog(true);
+    try {
+      const res = await seedHospitalCatalog100(profile);
+      if (res.addedCount === 0) {
+        toast.info('Danh mục đã đầy đủ', 'Tất cả 100 loại thuốc thiết yếu đã có sẵn trong kho.');
+      } else {
+        toast.success(
+          `Đã nạp ${res.addedCount} loại thuốc mới`,
+          `Bộ danh mục ${res.totalCatalog} thuốc bệnh viện kèm chức năng đã sẵn sàng.`
+        );
+      }
+    } catch (err) {
+      toast.error('Nạp danh mục thuốc thất bại', extractFriendlyFirebaseError(err));
+    } finally {
+      setSeedingCatalog(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Quản lý kho thuốc</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Theo dõi tồn kho, hạn sử dụng và biến động nhập/xuất kho theo thời gian thực.
+            Theo dõi danh mục thuốc, chức năng điều trị, tồn kho và hạn sử dụng theo thời gian thực.
           </p>
         </div>
-        {isAdminRole && (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Thêm thuốc mới
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {(canAdjustStock || effectiveRole === 'manager') && (
+            <Link
+              to="/medicines/history"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <ArrowLeftRight className="w-4 h-4 text-sky-600" />
+              Lịch sử nhập/xuất kho
+            </Link>
+          )}
+          {isAdminRole && (
+            <>
+              <button
+                type="button"
+                disabled={seedingCatalog}
+                onClick={handleSeedCatalog100}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <PackagePlus className="w-4 h-4" />
+                {seedingCatalog ? 'Đang nạp 100 thuốc...' : 'Nạp 100 thuốc chuẩn BV'}
+              </button>
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                Thêm thuốc mới
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -305,18 +370,37 @@ export const MedicineInventoryPage: React.FC = () => {
             ))}
           </div>
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={categoryFilter}
               onChange={(e) => {
-                setSearch(e.target.value);
+                setCategoryFilter(e.target.value);
                 setPage(1);
               }}
-              placeholder="Tìm mã thuốc, tên thuốc, hoạt chất..."
-              className="w-full sm:w-72 pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
-            />
+              aria-label="Lọc theo nhóm thuốc"
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+            >
+              <option value="all">Tất cả nhóm thuốc</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Tìm mã, tên, hoạt chất, chức năng..."
+                className="w-full sm:w-72 pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+              />
+            </div>
           </div>
         </div>
 
@@ -335,7 +419,7 @@ export const MedicineInventoryPage: React.FC = () => {
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4 whitespace-nowrap">Mã thuốc</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Tên thuốc & Hoạt chất</th>
+                  <th className="py-3 px-4 min-w-[260px]">Tên thuốc, Hoạt chất &amp; Chức năng</th>
                   <th className="py-3 px-4 whitespace-nowrap">Hàm lượng</th>
                   <th className="py-3 px-4 whitespace-nowrap">ĐVT</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Tồn kho</th>
@@ -349,16 +433,22 @@ export const MedicineInventoryPage: React.FC = () => {
                   const level = getMedicineAlertLevel(med);
                   return (
                     <tr key={med.id} className="hover:bg-slate-50/75 transition-colors">
-                      <td className="py-3 px-4 font-mono-tabular font-semibold text-sky-700 whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono-tabular font-semibold text-sky-700 whitespace-nowrap align-top">
                         <Link to={`/medicines/${med.id}`} className="hover:underline">
                           {med.code}
                         </Link>
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 align-top">
                         <div className="font-semibold text-slate-900">{med.name}</div>
                         <div className="text-xs text-slate-500">
                           {med.activeIngredient || med.category}
+                          {med.category ? ` · ${med.category}` : ''}
                         </div>
+                        {med.description && (
+                          <p className="text-xs text-slate-600 mt-1 leading-relaxed line-clamp-2">
+                            {med.description}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-4 font-mono-tabular text-xs text-slate-700 whitespace-nowrap">
                         {med.concentration}
@@ -607,11 +697,14 @@ export const MedicineInventoryPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Mô tả / Chỉ dẫn bảo quản</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Chức năng điều trị &amp; Chỉ dẫn bảo quản
+                </label>
                 <textarea
                   rows={2}
                   value={medForm.description}
                   onChange={(e) => setMedForm({ ...medForm, description: e.target.value })}
+                  placeholder="VD: Chức năng: Kháng sinh phổ rộng điều trị nhiễm khuẩn hô hấp và tiết niệu."
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>

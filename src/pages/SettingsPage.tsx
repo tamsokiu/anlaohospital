@@ -1,6 +1,15 @@
-import React, { useState } from 'react';
-import { CheckCircle2, DatabaseZap, KeyRound, Shield, Trash2, Users, Wifi } from 'lucide-react';
-import { DemoAccountsModal } from '../components/DemoAccountsModal';
+import React, { useEffect, useState } from 'react';
+import {
+  Building2,
+  CheckCircle2,
+  DatabaseZap,
+  KeyRound,
+  Mail,
+  Save,
+  Shield,
+  Trash2,
+  Wifi,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../contexts/ConfirmContext';
 import { useToast } from '../contexts/ToastContext';
@@ -10,9 +19,19 @@ import {
   testFirestoreConnection,
 } from '../firebase/config';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
-import { changeUserPassword, updateOwnProfile } from '../services/authService';
+import {
+  changeUserPassword,
+  requestOwnEmailChange,
+  updateOwnProfile,
+} from '../services/authService';
 import { clearDemoHospitalData, seedDemoHospitalData } from '../services/demoSeedService';
+import {
+  DEFAULT_HOSPITAL_CONFIG,
+  saveHospitalConfig,
+  subscribeHospitalConfig,
+} from '../services/hospitalConfigService';
 import { ROLE_LABELS } from '../types';
+import { UNCONFIGURED_FACILITY_CODE } from '../utils/format';
 
 export const SettingsPage: React.FC = () => {
   const { profile, firebaseUser } = useAuth();
@@ -24,18 +43,37 @@ export const SettingsPage: React.FC = () => {
   const [confirmPw, setConfirmPw] = useState('');
   const [changingPw, setChangingPw] = useState(false);
 
+  const [emailChangePw, setEmailChangePw] = useState('');
+  const [newLoginEmail, setNewLoginEmail] = useState('');
+  const [changingEmail, setChangingEmail] = useState(false);
+
   const [notifEnabled, setNotifEnabled] = useState(profile?.notificationsEnabled ?? true);
   const [savingNotif, setSavingNotif] = useState(false);
 
+  const [facilityCode, setFacilityCode] = useState('');
+  const [facilityName, setFacilityName] = useState(DEFAULT_HOSPITAL_CONFIG.facilityName);
+  const [facilityAddress, setFacilityAddress] = useState(DEFAULT_HOSPITAL_CONFIG.facilityAddress);
+  const [facilityPhone, setFacilityPhone] = useState(DEFAULT_HOSPITAL_CONFIG.facilityPhone);
+  const [savingFacility, setSavingFacility] = useState(false);
+
   const [seeding, setSeeding] = useState(false);
   const [cleaning, setCleaning] = useState(false);
-  const [demoAccountsOpen, setDemoAccountsOpen] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [connStatus, setConnStatus] = useState<{
     checked: boolean;
     ok: boolean;
     latencyMs?: number;
   }>({ checked: false, ok: false });
+
+  useEffect(() => {
+    const unsub = subscribeHospitalConfig((cfg) => {
+      setFacilityCode(cfg.facilityCode || '');
+      setFacilityName(cfg.facilityName);
+      setFacilityAddress(cfg.facilityAddress);
+      setFacilityPhone(cfg.facilityPhone || '');
+    });
+    return () => unsub();
+  }, []);
 
   if (!profile) return null;
 
@@ -61,6 +99,29 @@ export const SettingsPage: React.FC = () => {
     firebaseUser?.providerData?.some((p) => p.providerId === 'password')
   );
 
+  const handleSaveFacilityConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingFacility(true);
+    try {
+      await saveHospitalConfig(profile, {
+        facilityCode,
+        facilityName,
+        facilityAddress,
+        facilityPhone,
+      });
+      toast.success(
+        'Đã lưu cấu hình cơ sở khám chữa bệnh',
+        facilityCode.trim()
+          ? `Mã cơ sở mới (${facilityCode.trim().toUpperCase()}) sẽ áp dụng cho đơn thuốc tạo mới.`
+          : 'Chưa cấu hình mã cơ sở — hệ thống tạm dùng 00000 ở 5 ký tự đầu.'
+      );
+    } catch (err) {
+      toast.error('Lưu cấu hình cơ sở thất bại', extractFriendlyFirebaseError(err));
+    } finally {
+      setSavingFacility(false);
+    }
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPw.length < 6) {
@@ -82,6 +143,28 @@ export const SettingsPage: React.FC = () => {
       toast.error('Đổi mật khẩu thất bại', extractFriendlyFirebaseError(err));
     } finally {
       setChangingPw(false);
+    }
+  };
+
+  const handleChangeOwnEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newLoginEmail.trim() || !emailChangePw) {
+      toast.error('Vui lòng nhập đầy đủ email mới và mật khẩu hiện tại.');
+      return;
+    }
+    setChangingEmail(true);
+    try {
+      const targetEmail = await requestOwnEmailChange(profile, emailChangePw, newLoginEmail);
+      toast.success(
+        'Đã gửi liên kết xác minh tới email mới',
+        `Vui lòng mở hộp thư ${targetEmail} và nhấn liên kết xác nhận để hoàn tất đổi email đăng nhập.`
+      );
+      setEmailChangePw('');
+      setNewLoginEmail('');
+    } catch (err) {
+      toast.error('Yêu cầu đổi email thất bại', extractFriendlyFirebaseError(err));
+    } finally {
+      setChangingEmail(false);
     }
   };
 
@@ -107,7 +190,7 @@ export const SettingsPage: React.FC = () => {
     const ok = await confirm({
       title: 'Khởi tạo dữ liệu mẫu trình diễn (Demo)',
       message:
-        'Hệ thống sẽ tạo 3 hồ sơ nhân sự mẫu, 8 thuốc và 5 đơn thuốc mẫu được gắn cờ isDemo=true. Dữ liệu thật hiện có hoàn toàn không bị ghi đè.',
+        'Hệ thống sẽ tạo 3 hồ sơ nhân sự mẫu, 3 hồ sơ bệnh nhân mẫu, 8 thuốc và 5 đơn thuốc mẫu theo TT 26/2025/TT-BYT (gắn cờ isDemo=true). Dữ liệu thật hiện có hoàn toàn không bị ghi đè.',
       confirmLabel: 'Tạo dữ liệu mẫu',
     });
     if (!ok) return;
@@ -127,7 +210,7 @@ export const SettingsPage: React.FC = () => {
     const ok = await confirm({
       title: 'Dọn dẹp dữ liệu mẫu (Demo)',
       message:
-        'Chỉ các bản ghi gắn cờ isDemo=true mới bị xóa. Toàn bộ đơn thuốc và kho thuốc thật của bạn được giữ nguyên.',
+        'Chỉ các bản ghi gắn cờ isDemo=true mới bị xóa. Toàn bộ đơn thuốc, bệnh nhân và kho thuốc thật của bạn được giữ nguyên.',
       confirmLabel: 'Xóa dữ liệu demo',
       tone: 'danger',
     });
@@ -149,7 +232,7 @@ export const SettingsPage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Cài đặt tài khoản & Hệ thống</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Quản lý bảo mật mật khẩu, thông báo và cấu hình môi trường Firebase theo phân quyền.
+          Quản lý cấu hình cơ sở khám chữa bệnh (Thông tư 26/2025/TT-BYT), bảo mật tài khoản và môi trường Firebase.
         </p>
       </div>
 
@@ -157,7 +240,7 @@ export const SettingsPage: React.FC = () => {
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
           <Shield className="w-4 h-4 text-sky-600" />
-          Thông tin phiên tài khoản
+          Thông tin phiên tài khoản & Kết nối
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm pt-2">
           <div>
@@ -175,6 +258,16 @@ export const SettingsPage: React.FC = () => {
           <div>
             <span className="text-xs text-slate-500 block">Firestore Database ID</span>
             <span className="font-mono-tabular text-xs text-slate-700">{FIRESTORE_DATABASE_ID}</span>
+          </div>
+          <div className="sm:col-span-2">
+            <span className="text-xs text-slate-500 block">
+              Mã cơ sở KCB áp dụng cho đơn thuốc (Thông tư 26/2025/TT-BYT)
+            </span>
+            <span className="font-mono-tabular text-xs font-semibold text-slate-800">
+              {facilityCode
+                ? `${facilityCode} (Đã cấu hình)`
+                : `${UNCONFIGURED_FACILITY_CODE} (Chưa cấp mã cơ sở chính thức)`}
+            </span>
           </div>
         </div>
         <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
@@ -206,6 +299,86 @@ export const SettingsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Admin Hospital Facility Config (TT 26/2025/TT-BYT) */}
+      {profile.role === 'admin' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+            <Building2 className="w-4 h-4 text-sky-600" />
+            Cấu hình Cơ sở khám chữa bệnh & Mã cơ sở (Thông tư 26/2025/TT-BYT)
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            5 ký tự đầu của mã đơn thuốc điện tử (<code className="font-mono-tabular">xxxxx-yyyyyyy-C</code>) tương ứng với mã cơ sở khám bệnh, chữa bệnh do cơ quan quản lý y tế cấp. Không tự nhập mã giả; khi chưa được cấp chính thức, để trống ô mã cơ sở để hệ thống dùng tiền tố tạm <code className="font-mono-tabular">{UNCONFIGURED_FACILITY_CODE}</code>.
+          </p>
+
+          <form onSubmit={handleSaveFacilityConfig} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Mã cơ sở KCB (đúng 5 ký tự hoặc để trống)
+                </label>
+                <input
+                  type="text"
+                  maxLength={5}
+                  value={facilityCode}
+                  onChange={(e) =>
+                    setFacilityCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                  }
+                  placeholder="Để trống nếu chưa được cấp"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular uppercase border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Điện thoại cơ sở
+                </label>
+                <input
+                  type="tel"
+                  value={facilityPhone}
+                  onChange={(e) => setFacilityPhone(e.target.value)}
+                  placeholder="VD: 0225 3825 888"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tên đơn vị khám chữa bệnh <span className="text-rose-600">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={facilityName}
+                onChange={(e) => setFacilityName(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Địa chỉ cơ sở <span className="text-rose-600">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={facilityAddress}
+                onChange={(e) => setFacilityAddress(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingFacility}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-60 rounded-lg"
+            >
+              <Save className="w-4 h-4" />
+              {savingFacility ? 'Đang lưu...' : 'Lưu thông tin cơ sở'}
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* Notifications */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 flex items-center justify-between gap-4">
         <div>
@@ -224,6 +397,58 @@ export const SettingsPage: React.FC = () => {
           />
           <span>{notifEnabled ? 'Đang bật' : 'Đang tắt'}</span>
         </label>
+      </div>
+
+      {/* Change Own Login Email */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+          <Mail className="w-4 h-4 text-sky-600" />
+          Đổi email đăng nhập cá nhân
+        </div>
+
+        {!isPasswordProvider ? (
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Bạn đang đăng nhập thông qua <strong>Google Sign-In</strong> ({profile.email}). Nếu cần chuyển sang địa chỉ email Google khác, vui lòng liên hệ Quản trị viên (Admin) thực hiện chức năng <strong>Đổi email</strong> trong mục Quản lý nhân sự.
+          </p>
+        ) : (
+          <form onSubmit={handleChangeOwnEmail} className="space-y-3.5 max-w-md">
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Hệ thống sẽ gửi một liên kết xác minh tới địa chỉ email mới. Sau khi bạn xác nhận liên kết và đăng nhập lại bằng email mới, hồ sơ nhân sự sẽ tự động đồng bộ.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Email đăng nhập mới
+              </label>
+              <input
+                type="email"
+                required
+                value={newLoginEmail}
+                onChange={(e) => setNewLoginEmail(e.target.value)}
+                placeholder="email.moi@anlaohospital.vn"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Xác nhận mật khẩu hiện tại
+              </label>
+              <input
+                type="password"
+                required
+                value={emailChangePw}
+                onChange={(e) => setEmailChangePw(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={changingEmail}
+              className="px-4 py-2 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-60 rounded-lg"
+            >
+              {changingEmail ? 'Đang gửi xác minh...' : 'Gửi yêu cầu đổi email'}
+            </button>
+          </form>
+        )}
       </div>
 
       {/* Change Password */}
@@ -288,7 +513,7 @@ export const SettingsPage: React.FC = () => {
             Quản lý dữ liệu mẫu trình diễn (Dành riêng cho Admin)
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Chức năng này tạo bộ dữ liệu mô phỏng (gắn cờ <code className="font-mono-tabular">isDemo: true</code>) gồm 3 tài khoản mẫu, 8 danh mục thuốc với các mức cảnh báo tồn kho/hạn dùng, và 5 đơn thuốc mẫu qua các ngày để phục vụ kiểm thử và báo cáo đồ án mà không làm ảnh hưởng đến dữ liệu thực tế.
+            Chức năng này tạo bộ dữ liệu mô phỏng (gắn cờ <code className="font-mono-tabular">isDemo: true</code>) gồm 3 tài khoản mẫu, 3 hồ sơ bệnh nhân mẫu, 8 danh mục thuốc và 5 đơn thuốc mẫu theo Phụ lục I Thông tư 26/2025/TT-BYT mà không làm ảnh hưởng đến dữ liệu thực tế.
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -302,14 +527,6 @@ export const SettingsPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setDemoAccountsOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-lg"
-            >
-              <Users className="w-4 h-4" />
-              Tạo tài khoản Demo (4 vai trò)
-            </button>
-            <button
-              type="button"
               disabled={cleaning}
               onClick={handleClearDemo}
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 disabled:opacity-60 rounded-lg"
@@ -318,10 +535,6 @@ export const SettingsPage: React.FC = () => {
               {cleaning ? 'Đang dọn dẹp...' : 'Xóa dữ liệu mẫu'}
             </button>
           </div>
-          <DemoAccountsModal
-            open={demoAccountsOpen}
-            onClose={() => setDemoAccountsOpen(false)}
-          />
         </div>
       )}
     </div>

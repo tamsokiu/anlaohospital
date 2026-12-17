@@ -1,6 +1,7 @@
 export {
   app,
   auth,
+  createStaffAuthAccount,
   db,
   functions,
   googleProvider,

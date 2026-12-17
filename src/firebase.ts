@@ -1,5 +1,14 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { browserLocalPersistence, getAuth, GoogleAuthProvider, setPersistence } from 'firebase/auth';
+import { deleteApp, getApp, getApps, initializeApp } from 'firebase/app';
+import {
+  browserLocalPersistence,
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  inMemoryPersistence,
+  setPersistence,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -17,6 +26,34 @@ const authPersistencePromise = setPersistence(auth, browserLocalPersistence).cat
 
 export async function ensureAuthPersistence(): Promise<void> {
   await authPersistencePromise;
+}
+
+/**
+ * Provisions a new Firebase Auth Email/Password user via an isolated in-memory secondary App
+ * so the currently signed-in Admin session is never interrupted or replaced.
+ */
+export async function createStaffAuthAccount(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<{ uid: string; email: string }> {
+  const appName = `staff_provisioner_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const secondaryApp = initializeApp(firebaseConfig, appName);
+  const secondaryAuth = getAuth(secondaryApp);
+  try {
+    await setPersistence(secondaryAuth, inMemoryPersistence);
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    if (displayName?.trim()) {
+      await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
+    }
+    return {
+      uid: cred.user.uid,
+      email: (cred.user.email || email).trim().toLowerCase(),
+    };
+  } finally {
+    await signOut(secondaryAuth).catch(() => {});
+    await deleteApp(secondaryApp).catch(() => {});
+  }
 }
 
 export const db =

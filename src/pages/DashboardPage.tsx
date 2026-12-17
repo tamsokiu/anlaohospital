@@ -49,12 +49,15 @@ export const DashboardPage: React.FC = () => {
       return;
     }
 
-    const unsubItems = subscribePrescriptionItemsForReports(
-      profile.role,
-      profile.uid,
-      setRxItems,
-      () => {}
-    );
+    let unsubItems: (() => void) | null = null;
+    if (profile.role !== 'receptionist') {
+      unsubItems = subscribePrescriptionItemsForReports(
+        profile.role,
+        profile.uid,
+        setRxItems,
+        () => {}
+      );
+    }
 
     let unsubLogs: (() => void) | null = null;
     if (profile.role === 'admin') {
@@ -62,7 +65,7 @@ export const DashboardPage: React.FC = () => {
     }
 
     return () => {
-      unsubItems();
+      if (unsubItems) unsubItems();
       if (unsubLogs) unsubLogs();
     };
   }, [authReady, accountState, profile]);

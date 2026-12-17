@@ -27,7 +27,6 @@ import {
   signInWithEmailPassword,
   signInWithGoogle,
 } from '../services/authService';
-import { DEMO_ACCOUNT_PRESETS } from '../services/demoAccountService';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 
 export const LoginPage: React.FC = () => {
@@ -43,7 +42,7 @@ export const LoginPage: React.FC = () => {
   } = useAuth();
   const toast = useToast();
 
-  const [mode, setMode] = useState<'google' | 'password'>('google');
+  const [mode, setMode] = useState<'password' | 'google'>('password');
   const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -390,26 +389,31 @@ export const LoginPage: React.FC = () => {
       {/* Left Architectural Hospital Panel */}
       <div className="hidden lg:flex lg:col-span-7 relative bg-slate-900 overflow-hidden flex-col justify-between p-10">
         <img
-          src="/src/assets/images/hospital_login_backdrop_1797348746629.jpg"
+          src="/assets/hospital/building_day.jpg"
           alt="Bệnh viện Đa khoa Quốc tế An Lão"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover opacity-55"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/55 to-sky-950/40" />
 
-        <div className="relative z-10 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center overflow-hidden shrink-0">
-            <img
-              src="/src/assets/images/hospital_emblem_1797348746315.jpg"
-              alt="Logo Bệnh viện An Lão"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div>
-            <p className="text-sm font-extrabold tracking-wide text-white">AN LAO HOSPITAL</p>
-            <p className="text-xs text-sky-200">Bệnh viện Đa khoa Quốc tế An Lão</p>
-          </div>
+        <div className="relative z-10 flex items-center justify-between gap-3">
+          <Link to="/" className="flex items-center gap-3 group">
+            <div className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center overflow-hidden shrink-0">
+              <img
+                src="/assets/aistudio/759253931_122100941169407927_8151425816160383474_n_c454896d.jpg"
+                alt="Logo Bệnh viện An Lão"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div>
+              <p className="text-sm font-extrabold tracking-wide text-white group-hover:text-sky-200 transition-colors">
+                AN LAO HOSPITAL
+              </p>
+              <p className="text-xs text-sky-200">
+                Thôn Câu Hạ A, xã An Quang, TP. Hải Phòng
+              </p>
+            </div>
+          </Link>
         </div>
 
         <div className="relative z-10 max-w-xl">
@@ -444,10 +448,9 @@ export const LoginPage: React.FC = () => {
         <div className="max-w-md w-full mx-auto">
           <div className="flex items-center gap-3 mb-8 lg:hidden">
             <img
-              src="/src/assets/images/hospital_emblem_1797348746315.jpg"
+              src="/assets/aistudio/759253931_122100941169407927_8151425816160383474_n_c454896d.jpg"
               alt="Logo An Lao Hospital"
-              referrerPolicy="no-referrer"
-              className="w-10 h-10 rounded-lg border border-slate-200 object-cover"
+              className="w-10 h-10 rounded-full border border-slate-200 bg-white p-0.5 object-contain"
             />
             <div>
               <p className="text-sm font-extrabold text-slate-900">AN LAO HOSPITAL</p>
@@ -465,20 +468,6 @@ export const LoginPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setMode('google');
-                setLocalError(null);
-              }}
-              className={`py-2 px-3 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                mode === 'google'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Tài khoản Google
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setMode('password');
                 setLocalError(null);
               }}
@@ -489,6 +478,20 @@ export const LoginPage: React.FC = () => {
               }`}
             >
               Email & Mật khẩu
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('google');
+                setLocalError(null);
+              }}
+              className={`py-2 px-3 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                mode === 'google'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Tài khoản Google
             </button>
           </div>
 
@@ -578,49 +581,21 @@ export const LoginPage: React.FC = () => {
                 </button>
               </div>
 
-              {!isRegister && (
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <p className="text-[11px] font-bold text-slate-700">
-                    Chọn nhanh Email Demo theo chức năng:
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {DEMO_ACCOUNT_PRESETS.map((preset) => (
-                      <button
-                        key={preset.role}
-                        type="button"
-                        onClick={() => {
-                          setEmail(preset.email);
-                          setLocalError(null);
-                        }}
-                        className={`text-left px-2.5 py-1.5 rounded-lg border text-[11px] transition-colors ${
-                          email.toLowerCase() === preset.email
-                            ? 'bg-sky-50 border-sky-300 text-sky-900 font-semibold'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-sky-200 hover:bg-sky-50/50'
-                        }`}
-                      >
-                        <span className="block font-semibold truncate">{preset.roleTitle.split(' (')[0]}</span>
-                        <span className="block font-mono-tabular text-[10px] text-slate-500 truncate">
-                          {preset.email}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[10px] text-slate-500 leading-relaxed">
-                    Nhập mật khẩu do Quản trị viên cấp khi khởi tạo bộ tài khoản Demo trong mục Quản lý tài khoản.
-                  </p>
-                </div>
-              )}
-
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Lưu ý: Đăng nhập Email/Mật khẩu yêu cầu bật nhà cung cấp Email/Password trong Firebase Authentication Console. Nếu chưa bật, hãy dùng tab Tài khoản Google.
+                Sử dụng Email và Mật khẩu do Quản trị viên bệnh viện cấp để đăng nhập trực tiếp, không cần xác thực qua hộp thư Gmail.
               </p>
             </form>
           )}
 
-          <div className="mt-8 pt-5 border-t border-slate-200 flex items-center justify-between gap-2 text-xs">
-            <span className="text-slate-500">Bệnh nhân kiểm tra đơn thuốc?</span>
+          <div className="mt-8 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
             <Link
-              to="/tra-cuu"
+              to="/"
+              className="font-medium text-slate-600 hover:text-slate-900 hover:underline"
+            >
+              ← Trang chủ bệnh viện
+            </Link>
+            <Link
+              to="/tra-cuu-don-thuoc"
               className="inline-flex items-center gap-1.5 font-semibold text-sky-700 hover:text-sky-800 hover:underline"
             >
               <FileSearch className="w-3.5 h-3.5" />

@@ -1,16 +1,91 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type StaffRole = 'admin' | 'doctor' | 'pharmacist' | 'manager';
+export type StaffRole = 'admin' | 'doctor' | 'pharmacist' | 'manager' | 'receptionist';
 export type UserRole = StaffRole | 'pending';
 export type UserAccountStatus = 'pending' | 'active' | 'blocked';
 
 export type PrescriptionStatus = 'pending' | 'processing' | 'dispensed' | 'cancelled';
 
+export type PrescriptionTypeCode = 'C' | 'N' | 'H';
+
 export type PatientGender = 'Nam' | 'Nữ' | 'Khác';
 
 export type StockMovementType = 'import' | 'export' | 'dispense' | 'adjustment';
 
-export type AuditTargetType = 'auth' | 'prescription' | 'medicine' | 'dispense' | 'user' | 'system';
+export type AuditTargetType =
+  | 'auth'
+  | 'prescription'
+  | 'medicine'
+  | 'dispense'
+  | 'user'
+  | 'appointment'
+  | 'system';
+
+export type AppointmentSource = 'homepage' | 'walk_in';
+export type AppointmentStatus =
+  | 'pending'
+  | 'checked_in'
+  | 'sent_to_doctor'
+  | 'completed'
+  | 'cancelled';
+
+export interface Appointment {
+  id: string;
+  ticketCode: string;
+  source: AppointmentSource;
+  status: AppointmentStatus;
+  fullName: string;
+  phone: string;
+  dob: string;
+  gender: PatientGender;
+  address: string;
+  specialty: string;
+  department: string;
+  preferredDate: string;
+  note: string;
+  receptionNote: string;
+  patientId: string;
+  patientCode: string;
+  receivedBy: string;
+  receivedByName: string;
+  receivedAt?: Timestamp | null;
+  forwardedAt?: Timestamp | null;
+  doctorId: string;
+  doctorName: string;
+  prescriptionId: string;
+  prescriptionCode: string;
+  completedAt?: Timestamp | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface HospitalConfig {
+  id: string;
+  facilityCode: string; // 5-char MOH-issued code, or '' if unconfigured
+  facilityName: string;
+  facilityAddress: string;
+  facilityPhone: string;
+  updatedBy: string;
+  updatedAt?: Timestamp;
+}
+
+export interface Patient {
+  id: string;
+  patientCode: string;
+  fullName: string;
+  idNumber: string; // Số định danh cá nhân / CCCD / Căn cước / Hộ chiếu
+  dob: string; // YYYY-MM-DD
+  gender: PatientGender;
+  weight: string; // kg
+  insuranceCode: string; // Mã số BHYT
+  address: string; // Nơi thường trú / tạm trú / nơi ở hiện tại
+  phone: string;
+  guardianName: string; // Họ tên người đưa trẻ đến khám (< 72 tháng tuổi)
+  isDemo: boolean;
+  createdBy: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
 
 export interface HospitalUser {
   uid: string;
@@ -111,11 +186,22 @@ export interface Prescription {
   id: string;
   code: string;
   lookupCode: string;
+  prescriptionType?: PrescriptionTypeCode;
+  facilityCode?: string;
+  facilityName?: string;
+  facilityAddress?: string;
+  facilityPhone?: string;
+  patientId?: string;
   patientCode: string;
   patientName: string;
+  patientIdNumber?: string;
   patientDob: string;
+  patientWeight?: string;
   patientGender: PatientGender;
+  patientInsuranceCode?: string;
+  patientAddress?: string;
   patientPhone: string;
+  guardianName?: string;
   diagnosis: string;
   doctorId: string;
   doctorCode: string;
@@ -126,6 +212,11 @@ export interface Prescription {
   itemCount: number;
   totalQuantity: number;
   notes: string;
+  dietAdvice?: string;
+  lifestyleAdvice?: string;
+  followUpAdvice?: string;
+  purchaseDeadline?: string;
+  contactPhone?: string;
   acceptedBy: string;
   acceptedByName: string;
   acceptedAt?: Timestamp;
@@ -149,6 +240,9 @@ export interface PrescriptionItem {
   unit: string;
   dosage: string;
   frequency: string;
+  route?: string;
+  timing?: string;
+  durationDays?: string;
   quantity: number;
   dispensedQuantity: number;
   note: string;
@@ -197,6 +291,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   doctor: 'Bác sĩ điều trị',
   pharmacist: 'Nhân viên dược',
   manager: 'Quản lý khoa/phòng',
+  receptionist: 'Nhân viên tiếp nhận',
   pending: 'Chờ phê duyệt',
 };
 
@@ -207,14 +302,25 @@ export const PRESCRIPTION_STATUS_LABELS: Record<PrescriptionStatus, string> = {
   cancelled: 'Đã hủy',
 };
 
+export const APPOINTMENT_STATUS_LABELS: Record<AppointmentStatus, string> = {
+  pending: 'Chờ tiếp nhận',
+  checked_in: 'Đã tiếp nhận',
+  sent_to_doctor: 'Đã chuyển bác sĩ',
+  completed: 'Đã khám & kê đơn',
+  cancelled: 'Đã hủy',
+};
+
 export const HOSPITAL_DEPARTMENTS: string[] = [
+  'Khoa Khám bệnh',
   'Khoa Nội tổng hợp',
   'Khoa Ngoại tổng hợp',
   'Khoa Nhi',
+  'Khoa Sản phụ khoa',
   'Khoa Cấp cứu - Hồi sức',
-  'Khoa Khám bệnh',
   'Khoa Tim mạch',
+  'Khoa Y học cổ truyền - PHCN',
   'Khoa Dược',
+  'Quầy Tiếp nhận - CSKH',
   'Phòng Kế hoạch Tổng hợp',
   'Phòng Công nghệ thông tin',
 ];

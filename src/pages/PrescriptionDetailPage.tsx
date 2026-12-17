@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ClipboardCheck, Edit3, Printer, XCircle } from 'lucide-react';
+import { ArrowLeft, ClipboardCheck, Edit3, FileDown, Printer, XCircle } from 'lucide-react';
 import { LoadingSpinner } from '../components/LoadingSpinner';
-import { PrescriptionPrintView } from '../components/PrescriptionPrintView';
+import {
+  PrescriptionPrintView,
+  type PrescriptionPaperSize,
+} from '../components/PrescriptionPrintView';
 import { PrescriptionStatusText } from '../components/StatusText';
 import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../contexts/ConfirmContext';
@@ -11,19 +14,26 @@ import { extractFriendlyFirebaseError } from '../firebase/errors';
 import { cancelPrescription, getPrescriptionWithItems } from '../services/prescriptionService';
 import type { Prescription, PrescriptionItem } from '../types';
 import { formatDateTime } from '../utils/format';
+import { exportPrescriptionElementToPdf } from '../utils/prescriptionPdf';
 
 export const PrescriptionDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { profile, effectiveRole } = useAuth();
   const { confirm } = useConfirm();
   const toast = useToast();
 
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const autoPdfTriggeredRef = useRef(false);
   const [prescription, setPrescription] = useState<Prescription | null>(null);
   const [items, setItems] = useState<PrescriptionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [paperSize, setPaperSize] = useState<PrescriptionPaperSize>(
+    searchParams.get('size') === 'a5' ? 'a5' : 'a4'
+  );
 
   const loadData = async () => {
     if (!id) return;
@@ -45,9 +55,34 @@ export const PrescriptionDetailPage: React.FC = () => {
   };
 
   useEffect(() => {
+    autoPdfTriggeredRef.current = false;
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  const handleExportPdf = useCallback(async () => {
+    if (!sheetRef.current || !prescription) return;
+    setExportingPdf(true);
+    try {
+      await exportPrescriptionElementToPdf(sheetRef.current, prescription.code, {
+        paperSize,
+      });
+      const suffix = paperSize === 'a5' ? '_A5' : '';
+      toast.success(
+        'Xuất file PDF thành công',
+        `Đã tải xuống Don_Thuoc_${prescription.code}${suffix}.pdf`
+      );
+    } catch (err) {
+      toast.error(
+        'Không thể xuất file PDF',
+        err instanceof Error
+          ? err.message
+          : 'Vui lòng thử lại hoặc sử dụng chức năng In đơn thuốc.'
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  }, [paperSize, prescription, toast]);
 
   useEffect(() => {
     if (!loading && prescription && searchParams.get('print') === '1') {
@@ -55,6 +90,25 @@ export const PrescriptionDetailPage: React.FC = () => {
       return () => window.clearTimeout(timer);
     }
   }, [loading, prescription, searchParams]);
+
+  useEffect(() => {
+    if (
+      !loading &&
+      prescription &&
+      searchParams.get('pdf') === '1' &&
+      !autoPdfTriggeredRef.current
+    ) {
+      autoPdfTriggeredRef.current = true;
+      const timer = window.setTimeout(() => {
+        void handleExportPdf().finally(() => {
+          const next = new URLSearchParams(searchParams);
+          next.delete('pdf');
+          setSearchParams(next, { replace: true });
+        });
+      }, 350);
+      return () => window.clearTimeout(timer);
+    }
+  }, [loading, prescription, searchParams, setSearchParams, handleExportPdf]);
 
   if (loading || !prescription) {
     return <LoadingSpinner label="Đang tải chi tiết đơn thuốc..." />;
@@ -93,7 +147,11 @@ export const PrescriptionDetailPage: React.FC = () => {
       toast.success('Đã hủy đơn thuốc', prescription.code);
       await loadData();
     } catch (err) {
-      toast.error('Không thể hủy đơn thuốc', extractFriendlyFirebaseError(err));
+      const msg = extractFriendlyFirebaseError(err);
+      toast.error('Không thể hủy đơn thuốc', msg);
+      if (msg.includes('đã cấp phát') || msg.includes('đã bị hủy')) {
+        await loadData().catch(() => {});
+      }
     } finally {
       setCancelling(false);
     }
@@ -102,7 +160,7 @@ export const PrescriptionDetailPage: React.FC = () => {
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       {/* Action Toolbar (Hidden when printing) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -120,16 +178,17 @@ export const PrescriptionDetailPage: React.FC = () => {
               <PrescriptionStatusText status={prescription.status} />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tạo lúc {formatDateTime(prescription.createdAt)} · Cập nhật {formatDateTime(prescription.updatedAt)}
+              Mẫu đơn thuốc Phụ lục I – Thông tư 26/2025/TT-BYT · Tạo lúc{' '}
+              {formatDateTime(prescription.createdAt)}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {canEdit && (
             <Link
               to={`/prescriptions/create?edit=${prescription.id}`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
             >
               <Edit3 className="w-4 h-4" />
               Chỉnh sửa đơn
@@ -138,7 +197,7 @@ export const PrescriptionDetailPage: React.FC = () => {
           {canDispense && (
             <Link
               to={`/dispensing?rx=${prescription.id}`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg whitespace-nowrap"
             >
               <ClipboardCheck className="w-4 h-4" />
               Tiếp nhận & Cấp phát
@@ -149,12 +208,54 @@ export const PrescriptionDetailPage: React.FC = () => {
               type="button"
               disabled={cancelling}
               onClick={handleCancel}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap"
             >
               <XCircle className="w-4 h-4" />
               Hủy đơn
             </button>
           )}
+
+          {/* Paper Size Switcher (A4 / A5) */}
+          <div
+            className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg"
+            role="group"
+            aria-label="Chọn khổ giấy đơn thuốc"
+          >
+            <button
+              type="button"
+              onClick={() => setPaperSize('a4')}
+              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                paperSize === 'a4'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Khổ A4
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaperSize('a5')}
+              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                paperSize === 'a5'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Khổ A5
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={exportingPdf}
+            onClick={handleExportPdf}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg disabled:opacity-50 whitespace-nowrap transition-colors"
+          >
+            <FileDown className="w-4 h-4" />
+            {exportingPdf
+              ? 'Đang tạo PDF...'
+              : `Xuất PDF (${paperSize.toUpperCase()})`}
+          </button>
           <button
             type="button"
             onClick={() => window.print()}
@@ -166,8 +267,13 @@ export const PrescriptionDetailPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Printable & Visual Clinical View */}
-      <PrescriptionPrintView prescription={prescription} items={items} />
+      {/* Printable & PDF Official TT 26/2025/TT-BYT Sheet */}
+      <PrescriptionPrintView
+        ref={sheetRef}
+        prescription={prescription}
+        items={items}
+        paperSize={paperSize}
+      />
 
       {/* Processing Timeline (Screen Only) */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 no-print">

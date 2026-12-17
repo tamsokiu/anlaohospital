@@ -8,6 +8,8 @@ import { AuditLogsPage } from '../pages/AuditLogsPage';
 import { CreatePrescriptionPage } from '../pages/CreatePrescriptionPage';
 import { DashboardPage } from '../pages/DashboardPage';
 import { DispensingManagementPage } from '../pages/DispensingManagementPage';
+import { DoctorQueuePage } from '../pages/DoctorQueuePage';
+import { HospitalHomePage } from '../pages/HospitalHomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { MedicineDetailPage } from '../pages/MedicineDetailPage';
 import { MedicineInventoryPage } from '../pages/MedicineInventoryPage';
@@ -17,8 +19,10 @@ import { PrescriptionDetailPage } from '../pages/PrescriptionDetailPage';
 import { PrescriptionHistoryPage } from '../pages/PrescriptionHistoryPage';
 import { PrescriptionListPage } from '../pages/PrescriptionListPage';
 import { ProfilePage } from '../pages/ProfilePage';
+import { ReceptionPage } from '../pages/ReceptionPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { StatisticsReportsPage } from '../pages/StatisticsReportsPage';
+import { StockHistoryPage } from '../pages/StockHistoryPage';
 import { UserManagementPage } from '../pages/UserManagementPage';
 import type { StaffRole } from '../types';
 
@@ -51,18 +55,46 @@ const ProtectedRoute: React.FC<{
   return <MainLayout>{children}</MainLayout>;
 };
 
+const DashboardEntry: React.FC = () => {
+  const { effectiveRole } = useAuth();
+  if (effectiveRole === 'receptionist') {
+    return <Navigate to="/reception" replace />;
+  }
+  return <DashboardPage />;
+};
+
 export const AppRoutes: React.FC = () => {
   return (
     <Routes>
+      <Route path="/" element={<HospitalHomePage />} />
+      <Route path="/trang-chu" element={<Navigate to="/" replace />} />
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/tra-cuu" element={<PatientLookupPage />} />
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/tra-cuu-don-thuoc" element={<PatientLookupPage />} />
+      <Route path="/tra-cuu" element={<Navigate to="/tra-cuu-don-thuoc" replace />} />
 
       <Route
         path="/dashboard"
         element={
           <ProtectedRoute>
-            <DashboardPage />
+            <DashboardEntry />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/reception"
+        element={
+          <ProtectedRoute allowedRoles={['admin', 'receptionist']}>
+            <ReceptionPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/doctor-queue"
+        element={
+          <ProtectedRoute allowedRoles={['admin', 'doctor']}>
+            <DoctorQueuePage />
           </ProtectedRoute>
         }
       />
@@ -70,7 +102,7 @@ export const AppRoutes: React.FC = () => {
       <Route
         path="/prescriptions"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute allowedRoles={['admin', 'doctor', 'pharmacist', 'manager']}>
             <PrescriptionListPage />
           </ProtectedRoute>
         }
@@ -88,7 +120,7 @@ export const AppRoutes: React.FC = () => {
       <Route
         path="/prescriptions/:id"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute allowedRoles={['admin', 'doctor', 'pharmacist', 'manager']}>
             <PrescriptionDetailPage />
           </ProtectedRoute>
         }
@@ -113,6 +145,15 @@ export const AppRoutes: React.FC = () => {
       />
 
       <Route
+        path="/medicines/history"
+        element={
+          <ProtectedRoute allowedRoles={['admin', 'pharmacist', 'manager']}>
+            <StockHistoryPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
         path="/medicines/:id"
         element={
           <ProtectedRoute>
@@ -124,7 +165,7 @@ export const AppRoutes: React.FC = () => {
       <Route
         path="/history"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute allowedRoles={['admin', 'doctor', 'pharmacist', 'manager']}>
             <PrescriptionHistoryPage />
           </ProtectedRoute>
         }

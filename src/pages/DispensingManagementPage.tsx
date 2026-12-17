@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ClipboardCheck, Eye, PackageCheck, Search } from 'lucide-react';
 import { DataTablePagination } from '../components/DataTablePagination';
@@ -36,13 +36,16 @@ export const DispensingManagementPage: React.FC = () => {
   const [pharmacistNote, setPharmacistNote] = useState('');
   const [detailLoading, setDetailLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const activePanelRequestRef = useRef(0);
 
   const medById = useMemo(() => new Map(medicines.map((m) => [m.id, m])), [medicines]);
 
   const openPrescriptionPanel = async (rxId: string) => {
+    const requestSeq = ++activePanelRequestRef.current;
     setDetailLoading(true);
     try {
       const res = await getPrescriptionWithItems(rxId);
+      if (requestSeq !== activePanelRequestRef.current) return;
       if (!res) {
         toast.error('Không tìm thấy đơn thuốc.');
         return;
@@ -61,9 +64,13 @@ export const DispensingManagementPage: React.FC = () => {
         setTab(res.prescription.status);
       }
     } catch (err) {
-      toast.error('Lỗi tải chi tiết đơn thuốc', extractFriendlyFirebaseError(err));
+      if (requestSeq === activePanelRequestRef.current) {
+        toast.error('Lỗi tải chi tiết đơn thuốc', extractFriendlyFirebaseError(err));
+      }
     } finally {
-      setDetailLoading(false);
+      if (requestSeq === activePanelRequestRef.current) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -117,7 +124,19 @@ export const DispensingManagementPage: React.FC = () => {
       setTab('processing');
       await openPrescriptionPanel(rx.id);
     } catch (err) {
-      toast.error('Tiếp nhận thất bại', extractFriendlyFirebaseError(err));
+      const msg = extractFriendlyFirebaseError(err);
+      toast.error('Tiếp nhận thất bại', msg);
+      if (
+        msg.includes('đã được tiếp nhận') ||
+        msg.includes('đã được cấp phát') ||
+        msg.includes('đã bị hủy')
+      ) {
+        try {
+          await openPrescriptionPanel(rx.id);
+        } catch {
+          // ignore secondary refresh error
+        }
+      }
     } finally {
       setSubmitting(false);
     }
@@ -126,11 +145,24 @@ export const DispensingManagementPage: React.FC = () => {
   const handleCompleteDispense = async () => {
     if (!profile || !selectedRx) return;
 
+    if (selectedRx.status === 'dispensed') {
+      toast.error('Đơn thuốc đã được cấp phát trước đó.');
+      return;
+    }
+    if (selectedRx.status === 'cancelled') {
+      toast.error('Đơn thuốc đã bị hủy, không thể cấp phát.');
+      return;
+    }
+    if (selectedItems.length === 0) {
+      toast.error('Đơn thuốc không có dòng thuốc nào để cấp phát.');
+      return;
+    }
+
     for (const item of selectedItems) {
       const actual = actualQuantities[item.id] ?? 0;
       const med = medById.get(item.medicineId);
       if (!Number.isInteger(actual) || actual < 0) {
-        toast.error('Số lượng không hợp lệ', `Thuốc ${item.medicineName}: số lượng cấp phải >= 0.`);
+        toast.error('Số lượng không hợp lệ', `Thuốc ${item.medicineName}: số lượng cấp phải là số nguyên >= 0.`);
         return;
       }
       if (actual > item.quantity) {
@@ -140,7 +172,14 @@ export const DispensingManagementPage: React.FC = () => {
         );
         return;
       }
-      if (med && actual > med.stockQuantity) {
+      if (!med) {
+        toast.error(
+          'Không tìm thấy thuốc trong kho',
+          `Thuốc ${item.medicineName} (${item.medicineCode}) không còn tồn tại trong danh mục kho.`
+        );
+        return;
+      }
+      if (actual > med.stockQuantity) {
         toast.error(
           'Không đủ tồn kho',
           `Thuốc ${med.name}: tồn kho chỉ còn ${med.stockQuantity} ${med.unit}, không thể cấp ${actual} ${med.unit}.`
@@ -171,7 +210,20 @@ export const DispensingManagementPage: React.FC = () => {
       setTab('dispensed');
       await openPrescriptionPanel(selectedRx.id);
     } catch (err) {
-      toast.error('Cấp phát thất bại', extractFriendlyFirebaseError(err));
+      const msg = extractFriendlyFirebaseError(err);
+      toast.error('Cấp phát thất bại', msg);
+      if (
+        msg.includes('đã được cấp phát') ||
+        msg.includes('đã bị hủy') ||
+        msg.includes('không đủ tồn kho') ||
+        msg.includes('đã được tiếp nhận')
+      ) {
+        try {
+          await openPrescriptionPanel(selectedRx.id);
+        } catch {
+          // ignore secondary refresh error
+        }
+      }
     } finally {
       setSubmitting(false);
     }
@@ -288,8 +340,11 @@ export const DispensingManagementPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              setSearchParams({ rx: rx.id });
-                              openPrescriptionPanel(rx.id);
+                              if (rxParam === rx.id) {
+                                openPrescriptionPanel(rx.id);
+                              } else {
+                                setSearchParams({ rx: rx.id });
+                              }
                             }}
                             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md"
                           >

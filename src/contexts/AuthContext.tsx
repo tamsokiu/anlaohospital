@@ -3,7 +3,13 @@ import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db, ensureAuthPersistence, FIREBASE_PROJECT_ID } from '../firebase';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
-import { fetchUserProfile, normalizeUserDoc, signOutHospital } from '../services/authService';
+import {
+  fetchUserProfile,
+  normalizeUserDoc,
+  signOutHospital,
+  syncOwnVerifiedEmail,
+} from '../services/authService';
+import { syncExistingPrescriptionsToLookupIndex } from '../services/patientLookupIndexSync';
 import {
   getNormalizedAccountStatus,
   type HospitalUser,
@@ -25,8 +31,6 @@ interface AuthContextValue {
   profile: HospitalUser | null;
   accountState: AuthAccountState;
   effectiveRole: StaffRole | null;
-  previewRole: StaffRole | null;
-  setPreviewRole: (role: StaffRole | null) => void;
   authReady: boolean;
   loading: boolean;
   firebaseOffline: boolean;
@@ -52,10 +56,7 @@ function formatUserProfileError(err: unknown, user: FirebaseUser): string {
     msg.includes('permission-denied') ||
     msg.includes('Missing or insufficient permissions')
   ) {
-    if (!user.emailVerified) {
-      return `Không đủ quyền đọc hồ sơ users/${user.uid} từ Firestore. Tài khoản Email/Mật khẩu hiện chưa xác minh email hoặc Firestore Rules trên dự án ${FIREBASE_PROJECT_ID} chưa được cập nhật.`;
-    }
-    return `Firestore Security Rules trên dự án ${FIREBASE_PROJECT_ID} đang từ chối đọc users/${user.uid}. Vui lòng triển khai file firestore.rules mới lên Firebase.`;
+    return `Firestore Security Rules trên dự án ${FIREBASE_PROJECT_ID} đang từ chối đọc users/${user.uid}. Vui lòng kiểm tra quyền truy cập hoặc triển khai lại file firestore.rules lên Firebase.`;
   }
   return extractFriendlyFirebaseError(err);
 }
@@ -64,7 +65,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<HospitalUser | null>(null);
   const [accountState, setAccountState] = useState<AuthAccountState>('loading');
-  const [previewRole, setPreviewRole] = useState<StaffRole | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [firebaseOffline, setFirebaseOffline] = useState(false);
@@ -132,7 +132,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         clearProfileListener();
 
         setFirebaseUser(user);
-        setPreviewRole(null);
         setAuthError(null);
 
         if (!user) {
@@ -188,7 +187,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(async () => {
     authSeqRef.current++;
     clearProfileListener();
-    setPreviewRole(null);
     setAuthError(null);
     await signOutHospital();
     setFirebaseUser(null);
@@ -203,8 +201,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? (profile.role as StaffRole)
       : null;
 
-  const effectiveRole: StaffRole | null =
-    activeStaffRole === 'admin' && previewRole ? previewRole : activeStaffRole;
+  const effectiveRole: StaffRole | null = activeStaffRole;
+
+  useEffect(() => {
+    if (
+      activeStaffRole &&
+      profile?.uid &&
+      (activeStaffRole === 'admin' ||
+        activeStaffRole === 'doctor' ||
+        activeStaffRole === 'pharmacist')
+    ) {
+      void syncExistingPrescriptionsToLookupIndex(activeStaffRole, profile.uid);
+    }
+  }, [activeStaffRole, profile?.uid]);
+
+  useEffect(() => {
+    if (!firebaseUser?.emailVerified || !firebaseUser.email || !profile?.uid) return;
+    const authEmail = firebaseUser.email.trim().toLowerCase();
+    const docEmail = (profile.email || '').trim().toLowerCase();
+    if (authEmail && authEmail !== docEmail) {
+      void syncOwnVerifiedEmail(firebaseUser.uid, authEmail).catch(() => {});
+    }
+  }, [firebaseUser?.uid, firebaseUser?.email, firebaseUser?.emailVerified, profile?.uid, profile?.email]);
 
   return (
     <AuthContext.Provider
@@ -213,12 +231,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profile,
         accountState,
         effectiveRole,
-        previewRole,
-        setPreviewRole: (r) => {
-          if (activeStaffRole === 'admin') {
-            setPreviewRole(r);
-          }
-        },
         authReady,
         loading,
         firebaseOffline,

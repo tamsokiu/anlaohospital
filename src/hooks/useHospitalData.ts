@@ -49,35 +49,51 @@ export function useHospitalData() {
       }
     );
 
-    const unsubRxs = subscribePrescriptions(
-      role,
-      uid,
-      (data) => {
-        setPrescriptions(data);
-        loadedFlags.rxs = true;
-        checkDone();
-      },
-      (err) => {
-        setError(extractFriendlyFirebaseError(err));
-        loadedFlags.rxs = true;
-        checkDone();
-      }
-    );
+    const canReadPrescriptions = role !== 'receptionist';
 
-    const unsubDisps = subscribeDispenses(
-      role,
-      uid,
-      (data) => {
-        setDispenses(data);
-        loadedFlags.disps = true;
-        checkDone();
-      },
-      (err) => {
-        setError(extractFriendlyFirebaseError(err));
-        loadedFlags.disps = true;
-        checkDone();
-      }
-    );
+    const unsubRxs = canReadPrescriptions
+      ? subscribePrescriptions(
+          role,
+          uid,
+          (data) => {
+            setPrescriptions(data);
+            loadedFlags.rxs = true;
+            checkDone();
+          },
+          (err) => {
+            setError(extractFriendlyFirebaseError(err));
+            loadedFlags.rxs = true;
+            checkDone();
+          }
+        )
+      : (() => {
+          setPrescriptions([]);
+          loadedFlags.rxs = true;
+          checkDone();
+          return () => {};
+        })();
+
+    const unsubDisps = canReadPrescriptions
+      ? subscribeDispenses(
+          role,
+          uid,
+          (data) => {
+            setDispenses(data);
+            loadedFlags.disps = true;
+            checkDone();
+          },
+          (err) => {
+            setError(extractFriendlyFirebaseError(err));
+            loadedFlags.disps = true;
+            checkDone();
+          }
+        )
+      : (() => {
+          setDispenses([]);
+          loadedFlags.disps = true;
+          checkDone();
+          return () => {};
+        })();
 
     return () => {
       unsubMeds();

@@ -1,8 +1,10 @@
 import {
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -11,8 +13,10 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { HOSPITAL_MEDICINES_100 } from '../data/hospitalMedicines100';
 import { db } from '../firebase/config';
 import { handleFirestoreError, OperationType } from '../firebase/errors';
 import type { HospitalUser, Medicine, StockMovement, StockMovementType } from '../types';
@@ -73,6 +77,43 @@ export function subscribeStockMovements(
   );
 }
 
+export function subscribeAllStockMovements(
+  onData: (movements: StockMovement[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = 'stockMovements';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(400));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(snapshot.docs.map((d) => d.data() as StockMovement));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    }
+  );
+}
+
+/**
+ * Fetches historical movements stored in medicines/{medicineId}/movements subcollections
+ * (created before /stockMovements ledger mirroring was introduced). Uses an unordered
+ * collectionGroup query so no custom composite/collection-group index is required.
+ */
+export async function fetchLegacyStockMovements(): Promise<StockMovement[]> {
+  try {
+    const q = query(collectionGroup(db, 'movements'), limit(400));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as StockMovement);
+  } catch (error) {
+    console.warn('[StockHistory] Unable to load legacy subcollection movements:', error);
+    return [];
+  }
+}
+
 export interface MedicineFormInput {
   code: string;
   name: string;
@@ -121,7 +162,7 @@ export async function createMedicine(
 
     if (input.stockQuantity > 0) {
       const movId = generateSafeId('mov');
-      await setDoc(doc(db, 'medicines', id, 'movements', movId), {
+      const movPayload = {
         id: movId,
         medicineId: id,
         medicineCode: clampString(input.code, BLUEPRINT_LIMITS.MED_CODE_MAX),
@@ -136,7 +177,11 @@ export async function createMedicine(
         actorName: clampString(actor.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
         isDemo: false,
         createdAt: serverTimestamp(),
-      });
+      };
+      const initBatch = writeBatch(db);
+      initBatch.set(doc(db, 'medicines', id, 'movements', movId), movPayload);
+      initBatch.set(doc(db, 'stockMovements', movId), movPayload);
+      await initBatch.commit();
     }
 
     await createAuditLog({
@@ -246,7 +291,7 @@ export async function recordStockMovement(
       });
 
       const movId = generateSafeId('mov');
-      tx.set(doc(db, 'medicines', medicineId, 'movements', movId), {
+      const movPayload = {
         id: movId,
         medicineId,
         medicineCode: med.code,
@@ -261,7 +306,9 @@ export async function recordStockMovement(
         actorName: clampString(actor.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
         isDemo: false,
         createdAt: serverTimestamp(),
-      });
+      };
+      tx.set(doc(db, 'medicines', medicineId, 'movements', movId), movPayload);
+      tx.set(doc(db, 'stockMovements', movId), movPayload);
     });
 
     const typeLabel = type === 'import' ? 'Nhập kho' : type === 'export' ? 'Xuất kho' : 'Kiểm kê điều chỉnh';
@@ -297,5 +344,93 @@ export async function deleteMedicine(actor: HospitalUser, medicine: Medicine): P
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function daysFromNowIso(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export async function seedHospitalCatalog100(
+  actor: HospitalUser
+): Promise<{ addedCount: number; skippedCount: number; totalCatalog: number }> {
+  if (actor.role !== 'admin') {
+    throw new Error('Chỉ Quản trị viên (Admin) mới được phép nạp danh mục 100 thuốc chuẩn bệnh viện.');
+  }
+
+  try {
+    const existingSnap = await getDocs(query(collection(db, 'medicines'), limit(300)));
+    const existingIds = new Set<string>();
+    const existingCodes = new Set<string>();
+    existingSnap.docs.forEach((d) => {
+      existingIds.add(d.id);
+      const data = d.data() as Partial<Medicine>;
+      if (data.code) existingCodes.add(data.code.trim().toUpperCase());
+    });
+
+    const missing = HOSPITAL_MEDICINES_100.filter(
+      (item) => !existingIds.has(item.id) && !existingCodes.has(item.code.toUpperCase())
+    );
+
+    if (missing.length === 0) {
+      return {
+        addedCount: 0,
+        skippedCount: HOSPITAL_MEDICINES_100.length,
+        totalCatalog: HOSPITAL_MEDICINES_100.length,
+      };
+    }
+
+    const CHUNK_SIZE = 15;
+    for (let i = 0; i < missing.length; i += CHUNK_SIZE) {
+      const slice = missing.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        batch.set(doc(db, 'medicines', item.id), {
+          id: item.id,
+          code: clampString(item.code, BLUEPRINT_LIMITS.MED_CODE_MAX),
+          name: clampString(item.name, BLUEPRINT_LIMITS.MED_NAME_MAX),
+          activeIngredient: clampString(item.activeIngredient, BLUEPRINT_LIMITS.MED_INGREDIENT_MAX),
+          concentration: clampString(item.concentration, BLUEPRINT_LIMITS.MED_CONCENTRATION_MAX),
+          unit: clampString(item.unit, BLUEPRINT_LIMITS.MED_UNIT_MAX),
+          category: clampString(item.category, BLUEPRINT_LIMITS.MED_CATEGORY_MAX),
+          stockQuantity: Math.max(0, Math.floor(item.stockQuantity)),
+          minThreshold: Math.max(0, Math.floor(item.minThreshold)),
+          expiryDate: daysFromNowIso(item.expiryDaysOffset),
+          manufacturer: clampString(item.manufacturer, BLUEPRINT_LIMITS.MED_MANUFACTURER_MAX),
+          batchNumber: clampString(item.batchNumber, BLUEPRINT_LIMITS.MED_BATCH_MAX),
+          location: clampString(item.location, BLUEPRINT_LIMITS.MED_LOCATION_MAX),
+          description: clampString(item.description, BLUEPRINT_LIMITS.MED_DESC_MAX),
+          isActive: true,
+          isDemo: false,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await createAuditLog({
+      actorId: actor.uid,
+      actorName: actor.displayName,
+      actorRole: actor.role,
+      action: 'SEED_HOSPITAL_CATALOG_100',
+      targetType: 'medicine',
+      targetId: 'catalog_100',
+      details: `Nạp danh mục ${missing.length} thuốc thiết yếu bệnh viện kèm chức năng điều trị (tổng bộ chuẩn: ${HOSPITAL_MEDICINES_100.length})`,
+    });
+
+    return {
+      addedCount: missing.length,
+      skippedCount: HOSPITAL_MEDICINES_100.length - missing.length,
+      totalCatalog: HOSPITAL_MEDICINES_100.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'medicines');
   }
 }
