@@ -10,7 +10,7 @@ import {
   verifyBeforeUpdateEmail,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, ensureAuthPersistence, googleProvider } from '../firebase';
 import { handleFirestoreError, OperationType } from '../firebase/errors';
 import {
@@ -79,57 +79,56 @@ export class ServerSessionError extends Error {
 
 /**
  * Verifies the current tab's Firebase Auth ID token and Firestore RBAC profile on the backend server.
- * Uses strictly stateless `Authorization: Bearer <idToken>` (never cookies or localStorage) so each
- * browser tab maintains a completely independent verified session.
+ * Uses `X-Firebase-Auth-Token` (avoiding Cloud Run proxy interception of `Authorization: Bearer` JWTs)
+ * with zero shared cookies or localStorage, so each browser tab verifies independently.
  */
 export async function verifyTabSessionWithServer(
   firebaseUser: FirebaseUser,
   forceRefreshToken = false
 ): Promise<ServerSessionVerificationResult> {
   const idToken = await firebaseUser.getIdToken(forceRefreshToken);
+  const fallbackResult: ServerSessionVerificationResult = {
+    verified: false,
+    uid: firebaseUser.uid,
+    email: firebaseUser.email || '',
+    emailVerified: firebaseUser.emailVerified,
+    accountState: 'profile_missing',
+    role: null,
+    profile: null,
+    fallbackToFirestoreRules: true,
+  };
+
   let res: Response;
   try {
     res = await fetch('/api/auth/verify-session', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
+        'X-Firebase-Auth-Token': idToken,
       },
       cache: 'no-store',
     });
   } catch {
-    // Network error reaching Express server — let Firestore server-side rules remain authoritative
-    return {
-      verified: false,
-      uid: firebaseUser.uid,
-      email: firebaseUser.email || '',
-      emailVerified: firebaseUser.emailVerified,
-      accountState: 'profile_missing',
-      role: null,
-      profile: null,
-      fallbackToFirestoreRules: true,
-    };
+    // Express route unreachable — fall back to live server-side Firestore verification (getDocFromServer)
+    return fallbackResult;
   }
 
-  // Static deployment without Express API route
-  if (res.status === 404) {
-    return {
-      verified: false,
-      uid: firebaseUser.uid,
-      email: firebaseUser.email || '',
-      emailVerified: firebaseUser.emailVerified,
-      accountState: 'profile_missing',
-      role: null,
-      profile: null,
-      fallbackToFirestoreRules: true,
-    };
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    // Non-JSON response (e.g. static hosting SPA rewrite / 405 / proxy page) — verify live via Firestore servers
+    return fallbackResult;
   }
 
   let body: Record<string, unknown> = {};
   try {
     body = (await res.json()) as Record<string, unknown>;
   } catch {
-    // Non-JSON response
+    return fallbackResult;
+  }
+
+  // Only treat as authoritative Express API verdict if produced by our auth verifier endpoint
+  if (body.source !== 'anlao-auth-verifier') {
+    return fallbackResult;
   }
 
   if (res.status === 401) {
@@ -154,13 +153,8 @@ export async function verifyTabSessionWithServer(
   }
 
   if (!res.ok) {
-    throw new ServerSessionError(
-      typeof body.error === 'string' && body.error
-        ? body.error
-        : 'Không thể xác thực phiên đăng nhập với máy chủ.',
-      typeof body.code === 'string' ? body.code : 'SERVER_ERROR',
-      res.status
-    );
+    // Transient 5xx from Express upstream lookup — fall back to direct live Firestore server verification
+    return fallbackResult;
   }
 
   const rawProfile =
@@ -227,12 +221,13 @@ export function normalizeUserDoc(raw: Partial<HospitalUser>, fallbackUid: string
 }
 
 /**
- * Reads users/{uid} from Firestore without side effects (never auto-creates or overwrites on F5).
+ * Reads users/{uid} directly from Cloud Firestore server (never stale cache), verifying this tab's
+ * Firebase Auth JWT server-side via Firestore Security Rules without side effects.
  */
 export async function fetchUserProfile(uid: string): Promise<HospitalUser | null> {
   const userPath = `users/${uid}`;
   try {
-    const snap = await getDoc(doc(db, 'users', uid));
+    const snap = await getDocFromServer(doc(db, 'users', uid));
     if (!snap.exists()) {
       return null;
     }

@@ -344,7 +344,11 @@ function getBearerToken(req: Request): string {
   return bodyToken;
 }
 
-function getStrictBearerHeader(req: Request): string {
+function getStrictTabAuthToken(req: Request): string {
+  const customHeader = req.headers['x-firebase-auth-token'];
+  if (typeof customHeader === 'string' && customHeader.trim()) {
+    return customHeader.trim();
+  }
   const authHeader = req.headers.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim();
@@ -543,14 +547,15 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '32kb' }));
 
-  // Server-side per-tab Firebase Auth session & RBAC verification (Bearer token only — zero shared cookies)
+  // Server-side per-tab Firebase Auth session & RBAC verification (per-tab token header — zero shared cookies)
   app.post('/api/auth/verify-session', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Pragma', 'no-cache');
 
-    const idToken = getStrictBearerHeader(req);
+    const idToken = getStrictTabAuthToken(req);
     if (!idToken) {
       res.status(401).json({
+        source: 'anlao-auth-verifier',
         verified: false,
         code: 'MISSING_TOKEN',
         error: 'Thiếu mã xác thực phiên đăng nhập.',
@@ -562,6 +567,7 @@ async function startServer() {
       const identity = await verifyFirebaseIdTokenServerSide(idToken);
       if (!identity) {
         res.status(401).json({
+          source: 'anlao-auth-verifier',
           verified: false,
           code: 'INVALID_SESSION',
           error: 'Phiên đăng nhập không hợp lệ, đã hết hạn hoặc tài khoản đã bị vô hiệu hóa.',
@@ -572,6 +578,7 @@ async function startServer() {
       const userDocResult = await fetchUserDocWithBearer(identity.uid, idToken);
       if (userDocResult.kind === 'permission_denied') {
         res.status(403).json({
+          source: 'anlao-auth-verifier',
           verified: false,
           code: 'PERMISSION_DENIED_USER_DOC',
           error: 'Firestore Security Rules từ chối đọc hồ sơ người dùng.',
@@ -581,6 +588,7 @@ async function startServer() {
 
       if (userDocResult.kind === 'not_found') {
         res.status(200).json({
+          source: 'anlao-auth-verifier',
           verified: true,
           uid: identity.uid,
           email: identity.email,
@@ -594,6 +602,7 @@ async function startServer() {
 
       const normalized = normalizeServerUserDoc(userDocResult.data, identity.uid);
       res.status(200).json({
+        source: 'anlao-auth-verifier',
         verified: true,
         uid: identity.uid,
         email: identity.email,
@@ -602,8 +611,13 @@ async function startServer() {
         role: normalized.role,
         profile: normalized.profile,
       });
-    } catch {
+    } catch (err) {
+      console.error(
+        '[AUTH_VERIFY] Upstream verification error:',
+        err instanceof Error ? err.message : String(err)
+      );
       res.status(503).json({
+        source: 'anlao-auth-verifier',
         verified: false,
         code: 'AUTH_SERVICE_UNAVAILABLE',
         error: 'Không thể kết nối máy chủ xác thực lúc này. Vui lòng thử lại.',
