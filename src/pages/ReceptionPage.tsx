@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   CalendarClock,
   CheckCircle2,
@@ -64,6 +65,7 @@ export const ReceptionPage: React.FC = () => {
   const { profile } = useAuth();
   const { confirm } = useConfirm();
   const toast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
@@ -71,7 +73,19 @@ export const ReceptionPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [statusFilter, setStatusFilter] = useState<'all' | AppointmentStatus>('all');
+  const initialStatusParam = searchParams.get('status');
+  const validStatuses: AppointmentStatus[] = [
+    'pending',
+    'checked_in',
+    'sent_to_doctor',
+    'completed',
+    'cancelled',
+  ];
+  const [statusFilter, setStatusFilter] = useState<'all' | AppointmentStatus>(
+    initialStatusParam && validStatuses.includes(initialStatusParam as AppointmentStatus)
+      ? (initialStatusParam as AppointmentStatus)
+      : 'all'
+  );
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
@@ -215,6 +229,27 @@ export const ReceptionPage: React.FC = () => {
     setReceptionNote('');
     setIntakeOpen(true);
   };
+
+  useEffect(() => {
+    const statusParam = searchParams.get('status');
+    const isNewParam = searchParams.get('new') === '1';
+    if (
+      statusParam &&
+      (['pending', 'checked_in', 'sent_to_doctor', 'completed', 'cancelled'] as string[]).includes(
+        statusParam
+      )
+    ) {
+      setStatusFilter(statusParam as AppointmentStatus);
+      setPage(1);
+    }
+    if (isNewParam) {
+      openWalkInModal();
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('new');
+      setSearchParams(nextParams, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const openProcessBookingModal = (apt: Appointment) => {
     setActiveApt(apt);

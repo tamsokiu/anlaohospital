@@ -19,6 +19,7 @@ import { PrescriptionDetailPage } from '../pages/PrescriptionDetailPage';
 import { PrescriptionHistoryPage } from '../pages/PrescriptionHistoryPage';
 import { PrescriptionListPage } from '../pages/PrescriptionListPage';
 import { ProfilePage } from '../pages/ProfilePage';
+import { ReceptionDashboardPage } from '../pages/ReceptionDashboardPage';
 import { ReceptionPage } from '../pages/ReceptionPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { StatisticsReportsPage } from '../pages/StatisticsReportsPage';
@@ -66,7 +67,7 @@ const ProtectedRoute: React.FC<{
 const DashboardEntry: React.FC = () => {
   const { effectiveRole } = useAuth();
   if (effectiveRole === 'receptionist') {
-    return <Navigate to="/reception" replace />;
+    return <ReceptionDashboardPage />;
   }
   return <DashboardPage />;
 };

@@ -44,7 +44,7 @@ const NAV_ITEMS: NavItem[] = [
     to: '/dashboard',
     label: 'Tổng quan',
     icon: <LayoutDashboard className="w-[18px] h-[18px]" />,
-    roles: ['admin', 'doctor', 'pharmacist', 'manager'],
+    roles: ['admin', 'doctor', 'pharmacist', 'manager', 'receptionist'],
   },
   {
     to: '/reception',
