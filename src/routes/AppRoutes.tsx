@@ -30,7 +30,15 @@ const ProtectedRoute: React.FC<{
   allowedRoles?: StaffRole[];
   children: React.ReactNode;
 }> = ({ allowedRoles, children }) => {
-  const { firebaseUser, profile, accountState, effectiveRole, authReady, loading } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    accountState,
+    effectiveRole,
+    serverVerified,
+    authReady,
+    loading,
+  } = useAuth();
 
   if (!authReady || loading || accountState === 'loading') {
     return <LoadingSpinner fullScreen label="Đang xác thực phiên đăng nhập..." />;
@@ -40,11 +48,11 @@ const ProtectedRoute: React.FC<{
     return <Navigate to="/login" replace />;
   }
 
-  if (accountState !== 'active' || !profile) {
+  if (!serverVerified || accountState !== 'active' || !profile) {
     return <Navigate to="/login" replace />;
   }
 
-  if (allowedRoles && effectiveRole && !allowedRoles.includes(effectiveRole)) {
+  if (allowedRoles && (!effectiveRole || !allowedRoles.includes(effectiveRole))) {
     return (
       <MainLayout>
         <AccessDeniedPage />

@@ -6,7 +6,7 @@ import { subscribeDispenses, subscribePrescriptions } from '../services/prescrip
 import { isApprovedActiveUser, type Dispense, type Medicine, type Prescription } from '../types';
 
 export function useHospitalData() {
-  const { authReady, accountState, profile } = useAuth();
+  const { authReady, accountState, profile, serverVerified } = useAuth();
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
   const [dispenses, setDispenses] = useState<Dispense[]>([]);
@@ -15,7 +15,7 @@ export function useHospitalData() {
 
   const uid = profile?.uid ?? null;
   const role = profile?.role ?? null;
-  const approvedActive = accountState === 'active' && isApprovedActiveUser(profile);
+  const approvedActive = serverVerified && accountState === 'active' && isApprovedActiveUser(profile);
 
   useEffect(() => {
     if (!authReady || !approvedActive || !uid || !role || role === 'pending') {

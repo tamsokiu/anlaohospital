@@ -303,7 +303,7 @@ function formatMinimizedPayload(docData: Record<string, unknown>) {
         String(docData.facilityAddress).includes('189 Hoàng Thiết Tâm')
           ? 'Thôn Câu Hạ A, xã An Quang, TP. Hải Phòng'
           : String(docData.facilityAddress),
-      facilityPhone: String(docData.facilityPhone || '0225.3922.666'),
+      facilityPhone: String(docData.facilityPhone || '0225 3825 888'),
       patientCode: String(docData.patientCode ?? ''),
       patientName: String(docData.patientName ?? ''),
       patientIdNumber: '',
@@ -344,10 +344,272 @@ function getBearerToken(req: Request): string {
   return bodyToken;
 }
 
+function getStrictBearerHeader(req: Request): string {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return '';
+}
+
+function parseJwtPayloadUnverified(token: string): Record<string, unknown> | null {
+  if (!token || token.length > 8192) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const json = Buffer.from(padded, 'base64').toString('utf8');
+    const parsed = JSON.parse(json) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+interface VerifiedFirebaseIdentity {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  displayName: string;
+  photoUrl: string;
+  disabled: boolean;
+}
+
+/**
+ * Verifies a Firebase Auth ID token directly against Google Identity Toolkit on the server.
+ * Stateless and Bearer-based (zero cookies), ensuring each browser tab authenticates independently.
+ */
+async function verifyFirebaseIdTokenServerSide(
+  idToken: string
+): Promise<VerifiedFirebaseIdentity | null> {
+  const payload = parseJwtPayloadUnverified(idToken);
+  if (!payload) return null;
+
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+  const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+  if (
+    payload.aud !== FIREBASE_PROJECT_ID ||
+    payload.iss !== expectedIssuer ||
+    exp * 1000 <= Date.now()
+  ) {
+    return null;
+  }
+
+  const lookupUrl = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_API_KEY)}`;
+  const res = await fetch(lookupUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken }),
+  });
+
+  if (!res.ok) {
+    return null;
+  }
+
+  const data = (await res.json()) as {
+    users?: Array<{
+      localId?: string;
+      email?: string;
+      emailVerified?: boolean;
+      displayName?: string;
+      photoUrl?: string;
+      disabled?: boolean;
+    }>;
+  };
+
+  const user = data.users?.[0];
+  if (!user || !user.localId || user.disabled === true) {
+    return null;
+  }
+
+  if (typeof payload.sub === 'string' && payload.sub !== user.localId) {
+    return null;
+  }
+
+  return {
+    uid: user.localId,
+    email: (user.email || '').trim().toLowerCase(),
+    emailVerified: Boolean(user.emailVerified),
+    displayName: user.displayName || '',
+    photoUrl: user.photoUrl || '',
+    disabled: Boolean(user.disabled),
+  };
+}
+
+type ServerUserRole = 'admin' | 'doctor' | 'pharmacist' | 'manager' | 'receptionist' | 'pending';
+type ServerAccountState = 'active' | 'pending_approval' | 'blocked' | 'profile_missing';
+
+function normalizeServerUserDoc(
+  raw: Record<string, unknown>,
+  uid: string
+): {
+  profile: Record<string, unknown>;
+  role: ServerUserRole;
+  accountState: Exclude<ServerAccountState, 'profile_missing'>;
+} {
+  const rawRole = raw.role;
+  const role: ServerUserRole =
+    rawRole === 'admin' ||
+    rawRole === 'doctor' ||
+    rawRole === 'pharmacist' ||
+    rawRole === 'manager' ||
+    rawRole === 'receptionist' ||
+    rawRole === 'pending'
+      ? rawRole
+      : 'pending';
+
+  const isBlocked = raw.isBlocked === true || raw.status === 'blocked';
+  const rawStatus = typeof raw.status === 'string' ? raw.status : '';
+  const hasIsActive = typeof raw.isActive === 'boolean';
+
+  let normalizedStatus: 'active' | 'pending' | 'blocked';
+  if (isBlocked) {
+    normalizedStatus = 'blocked';
+  } else if (rawStatus === 'pending' || role === 'pending') {
+    normalizedStatus = 'pending';
+  } else if (rawStatus === 'active') {
+    normalizedStatus = 'active';
+  } else if (hasIsActive && raw.isActive === false) {
+    normalizedStatus = 'blocked';
+  } else {
+    normalizedStatus = 'active';
+  }
+
+  const isActive = normalizedStatus === 'active' && !isBlocked && role !== 'pending';
+  const accountState: Exclude<ServerAccountState, 'profile_missing'> =
+    normalizedStatus === 'blocked'
+      ? 'blocked'
+      : normalizedStatus === 'pending' || role === 'pending'
+        ? 'pending_approval'
+        : 'active';
+
+  return {
+    role,
+    accountState,
+    profile: {
+      uid: typeof raw.uid === 'string' && raw.uid ? raw.uid : uid,
+      email: typeof raw.email === 'string' ? raw.email : '',
+      displayName: typeof raw.displayName === 'string' && raw.displayName ? raw.displayName : 'Nhân viên',
+      role,
+      status: normalizedStatus,
+      isBlocked,
+      staffCode: typeof raw.staffCode === 'string' ? raw.staffCode : '',
+      department: typeof raw.department === 'string' && raw.department ? raw.department : 'Chưa phân khoa',
+      phone: typeof raw.phone === 'string' ? raw.phone : '',
+      avatarUrl: typeof raw.avatarUrl === 'string' ? raw.avatarUrl : '',
+      isActive,
+      isDemo: Boolean(raw.isDemo),
+      notificationsEnabled: typeof raw.notificationsEnabled === 'boolean' ? raw.notificationsEnabled : true,
+    },
+  };
+}
+
+async function fetchUserDocWithBearer(
+  uid: string,
+  idToken: string
+): Promise<
+  | { kind: 'ok'; data: Record<string, unknown> }
+  | { kind: 'not_found' }
+  | { kind: 'permission_denied' }
+> {
+  const dbSegment = encodeURIComponent(FIRESTORE_DATABASE_ID);
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${dbSegment}/documents/users/${encodeURIComponent(uid)}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+
+  if (res.status === 404) {
+    return { kind: 'not_found' };
+  }
+  if (res.status === 403 || res.status === 401) {
+    return { kind: 'permission_denied' };
+  }
+  if (!res.ok) {
+    throw new Error(`Firestore REST user lookup failed: ${res.status}`);
+  }
+  const json = (await res.json()) as { fields?: Record<string, FirestoreRestValue> };
+  if (!json.fields) {
+    return { kind: 'not_found' };
+  }
+  return { kind: 'ok', data: decodeFirestoreDocument(json.fields) };
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '32kb' }));
+
+  // Server-side per-tab Firebase Auth session & RBAC verification (Bearer token only — zero shared cookies)
+  app.post('/api/auth/verify-session', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+
+    const idToken = getStrictBearerHeader(req);
+    if (!idToken) {
+      res.status(401).json({
+        verified: false,
+        code: 'MISSING_TOKEN',
+        error: 'Thiếu mã xác thực phiên đăng nhập.',
+      });
+      return;
+    }
+
+    try {
+      const identity = await verifyFirebaseIdTokenServerSide(idToken);
+      if (!identity) {
+        res.status(401).json({
+          verified: false,
+          code: 'INVALID_SESSION',
+          error: 'Phiên đăng nhập không hợp lệ, đã hết hạn hoặc tài khoản đã bị vô hiệu hóa.',
+        });
+        return;
+      }
+
+      const userDocResult = await fetchUserDocWithBearer(identity.uid, idToken);
+      if (userDocResult.kind === 'permission_denied') {
+        res.status(403).json({
+          verified: false,
+          code: 'PERMISSION_DENIED_USER_DOC',
+          error: 'Firestore Security Rules từ chối đọc hồ sơ người dùng.',
+        });
+        return;
+      }
+
+      if (userDocResult.kind === 'not_found') {
+        res.status(200).json({
+          verified: true,
+          uid: identity.uid,
+          email: identity.email,
+          emailVerified: identity.emailVerified,
+          accountState: 'profile_missing' as ServerAccountState,
+          role: null,
+          profile: null,
+        });
+        return;
+      }
+
+      const normalized = normalizeServerUserDoc(userDocResult.data, identity.uid);
+      res.status(200).json({
+        verified: true,
+        uid: identity.uid,
+        email: identity.email,
+        emailVerified: identity.emailVerified,
+        accountState: normalized.accountState,
+        role: normalized.role,
+        profile: normalized.profile,
+      });
+    } catch {
+      res.status(503).json({
+        verified: false,
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        error: 'Không thể kết nối máy chủ xác thực lúc này. Vui lòng thử lại.',
+      });
+    }
+  });
 
   // Direct 2-factor lookup: Mã tra cứu đơn thuốc + Số điện thoại đăng ký (no SMS OTP)
   app.post('/api/patient-lookup/query', async (req: Request, res: Response) => {

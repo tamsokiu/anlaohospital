@@ -38,14 +38,20 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export const DashboardPage: React.FC = () => {
-  const { profile, effectiveRole, authReady, accountState } = useAuth();
+  const { profile, effectiveRole, authReady, accountState, serverVerified } = useAuth();
   const { medicines, prescriptions, dispenses, loading } = useHospitalData();
 
   const [rxItems, setRxItems] = useState<PrescriptionItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   useEffect(() => {
-    if (!authReady || accountState !== 'active' || !isApprovedActiveUser(profile) || !profile) {
+    if (
+      !authReady ||
+      !serverVerified ||
+      accountState !== 'active' ||
+      !isApprovedActiveUser(profile) ||
+      !profile
+    ) {
       return;
     }
 
@@ -68,7 +74,7 @@ export const DashboardPage: React.FC = () => {
       if (unsubItems) unsubItems();
       if (unsubLogs) unsubLogs();
     };
-  }, [authReady, accountState, profile]);
+  }, [authReady, serverVerified, accountState, profile]);
 
   const kpis = useMemo(() => {
     const totalRx = prescriptions.length;

@@ -54,6 +54,139 @@ export async function signOutHospital(): Promise<void> {
   await signOut(auth);
 }
 
+export interface ServerSessionVerificationResult {
+  verified: boolean;
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  accountState: 'active' | 'pending_approval' | 'blocked' | 'profile_missing';
+  role: UserRole | null;
+  profile: HospitalUser | null;
+  /** True when backend route is unavailable (e.g. static hosting without server.ts) */
+  fallbackToFirestoreRules?: boolean;
+}
+
+export class ServerSessionError extends Error {
+  code: string;
+  status: number;
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = 'ServerSessionError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/**
+ * Verifies the current tab's Firebase Auth ID token and Firestore RBAC profile on the backend server.
+ * Uses strictly stateless `Authorization: Bearer <idToken>` (never cookies or localStorage) so each
+ * browser tab maintains a completely independent verified session.
+ */
+export async function verifyTabSessionWithServer(
+  firebaseUser: FirebaseUser,
+  forceRefreshToken = false
+): Promise<ServerSessionVerificationResult> {
+  const idToken = await firebaseUser.getIdToken(forceRefreshToken);
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/verify-session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      cache: 'no-store',
+    });
+  } catch {
+    // Network error reaching Express server — let Firestore server-side rules remain authoritative
+    return {
+      verified: false,
+      uid: firebaseUser.uid,
+      email: firebaseUser.email || '',
+      emailVerified: firebaseUser.emailVerified,
+      accountState: 'profile_missing',
+      role: null,
+      profile: null,
+      fallbackToFirestoreRules: true,
+    };
+  }
+
+  // Static deployment without Express API route
+  if (res.status === 404) {
+    return {
+      verified: false,
+      uid: firebaseUser.uid,
+      email: firebaseUser.email || '',
+      emailVerified: firebaseUser.emailVerified,
+      accountState: 'profile_missing',
+      role: null,
+      profile: null,
+      fallbackToFirestoreRules: true,
+    };
+  }
+
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await res.json()) as Record<string, unknown>;
+  } catch {
+    // Non-JSON response
+  }
+
+  if (res.status === 401) {
+    throw new ServerSessionError(
+      typeof body.error === 'string' && body.error
+        ? body.error
+        : 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.',
+      typeof body.code === 'string' ? body.code : 'INVALID_SESSION',
+      401
+    );
+  }
+
+  if (res.status === 403) {
+    const code = typeof body.code === 'string' ? body.code : 'PERMISSION_DENIED_USER_DOC';
+    throw new ServerSessionError(
+      typeof body.error === 'string' && body.error
+        ? body.error
+        : 'Không đủ quyền đọc hồ sơ người dùng.',
+      code,
+      403
+    );
+  }
+
+  if (!res.ok) {
+    throw new ServerSessionError(
+      typeof body.error === 'string' && body.error
+        ? body.error
+        : 'Không thể xác thực phiên đăng nhập với máy chủ.',
+      typeof body.code === 'string' ? body.code : 'SERVER_ERROR',
+      res.status
+    );
+  }
+
+  const rawProfile =
+    body.profile && typeof body.profile === 'object'
+      ? normalizeUserDoc(body.profile as Partial<HospitalUser>, firebaseUser.uid)
+      : null;
+
+  const accountState =
+    body.accountState === 'active' ||
+    body.accountState === 'pending_approval' ||
+    body.accountState === 'blocked' ||
+    body.accountState === 'profile_missing'
+      ? body.accountState
+      : 'profile_missing';
+
+  return {
+    verified: body.verified === true,
+    uid: typeof body.uid === 'string' ? body.uid : firebaseUser.uid,
+    email: typeof body.email === 'string' ? body.email : firebaseUser.email || '',
+    emailVerified: Boolean(body.emailVerified),
+    accountState,
+    role: rawProfile?.role ?? null,
+    profile: rawProfile,
+  };
+}
+
 export function normalizeUserDoc(raw: Partial<HospitalUser>, fallbackUid: string): HospitalUser {
   const role: UserRole =
     raw.role === 'admin' ||

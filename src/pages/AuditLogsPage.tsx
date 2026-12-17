@@ -11,7 +11,7 @@ import { ROLE_LABELS, type AuditLog, type AuditTargetType } from '../types';
 import { formatDateTime } from '../utils/format';
 
 export const AuditLogsPage: React.FC = () => {
-  const { profile, authReady } = useAuth();
+  const { profile, authReady, serverVerified } = useAuth();
   const toast = useToast();
 
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -22,7 +22,7 @@ export const AuditLogsPage: React.FC = () => {
   const [pageSize, setPageSize] = useState(20);
 
   useEffect(() => {
-    if (!authReady || profile?.role !== 'admin') return;
+    if (!authReady || !serverVerified || profile?.role !== 'admin') return;
     setLoading(true);
     const unsub = subscribeAuditLogs(
       (data) => {
@@ -35,7 +35,7 @@ export const AuditLogsPage: React.FC = () => {
       }
     );
     return () => unsub();
-  }, [authReady, profile?.role, toast]);
+  }, [authReady, serverVerified, profile?.role, toast]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

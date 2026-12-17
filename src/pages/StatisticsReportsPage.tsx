@@ -35,7 +35,7 @@ import { formatDateOnly, formatNumber, toIsoDateInput } from '../utils/format';
 const PIE_COLORS = ['#0D9488', '#D97706', '#0284C7', '#DC2626'];
 
 export const StatisticsReportsPage: React.FC = () => {
-  const { profile, authReady, accountState } = useAuth();
+  const { profile, authReady, accountState, serverVerified } = useAuth();
   const { prescriptions, dispenses, loading } = useHospitalData();
   const toast = useToast();
   const reportAreaRef = useRef<HTMLDivElement>(null);
@@ -48,7 +48,13 @@ export const StatisticsReportsPage: React.FC = () => {
   const [exportingPdf, setExportingPdf] = useState(false);
 
   useEffect(() => {
-    if (!authReady || accountState !== 'active' || !isApprovedActiveUser(profile) || !profile) {
+    if (
+      !authReady ||
+      !serverVerified ||
+      accountState !== 'active' ||
+      !isApprovedActiveUser(profile) ||
+      !profile
+    ) {
       return;
     }
     const unsub = subscribePrescriptionItemsForReports(
@@ -58,7 +64,7 @@ export const StatisticsReportsPage: React.FC = () => {
       () => {}
     );
     return () => unsub();
-  }, [authReady, accountState, profile]);
+  }, [authReady, serverVerified, accountState, profile]);
 
   const filteredPrescriptions = useMemo(() => {
     return prescriptions.filter((rx) => {

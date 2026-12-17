@@ -63,7 +63,7 @@ interface IssuedCredentialsSummary {
 }
 
 export const UserManagementPage: React.FC = () => {
-  const { profile, authReady } = useAuth();
+  const { profile, authReady, serverVerified } = useAuth();
   const { confirm } = useConfirm();
   const toast = useToast();
 
@@ -115,7 +115,7 @@ export const UserManagementPage: React.FC = () => {
   const [savingInviteEmail, setSavingInviteEmail] = useState(false);
 
   useEffect(() => {
-    if (!authReady || profile?.role !== 'admin') return;
+    if (!authReady || !serverVerified || profile?.role !== 'admin') return;
     setLoading(true);
     const unsubUsers = subscribeUsers(
       (list) => {
@@ -132,7 +132,7 @@ export const UserManagementPage: React.FC = () => {
       unsubUsers();
       unsubInvites();
     };
-  }, [authReady, profile?.role, toast]);
+  }, [authReady, serverVerified, profile?.role, toast]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

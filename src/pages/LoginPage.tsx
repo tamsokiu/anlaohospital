@@ -34,6 +34,7 @@ export const LoginPage: React.FC = () => {
     firebaseUser,
     profile,
     accountState,
+    serverVerified,
     authReady,
     loading,
     authError,
@@ -56,8 +57,8 @@ export const LoginPage: React.FC = () => {
     return <LoadingSpinner fullScreen label="Đang kiểm tra phiên đăng nhập..." />;
   }
 
-  // If authenticated and approved active, redirect to Dashboard
-  if (firebaseUser && accountState === 'active' && profile) {
+  // If authenticated, server-verified, and approved active in THIS tab, redirect to Dashboard
+  if (firebaseUser && serverVerified && accountState === 'active' && profile) {
     return <Navigate to="/dashboard" replace />;
   }
 

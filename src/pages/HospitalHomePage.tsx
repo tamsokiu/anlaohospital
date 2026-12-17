@@ -79,8 +79,8 @@ const ResilientPhoto: React.FC<ResilientPhotoProps> = ({
 };
 
 export const HospitalHomePage: React.FC = () => {
-  const { firebaseUser, accountState } = useAuth();
-  const isLoggedIn = Boolean(firebaseUser && accountState === 'active');
+  const { firebaseUser, accountState, serverVerified, authReady } = useAuth();
+  const isLoggedIn = Boolean(authReady && firebaseUser && serverVerified && accountState === 'active');
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [orgTab, setOrgTab] = useState<OrgTab>('clinical');
