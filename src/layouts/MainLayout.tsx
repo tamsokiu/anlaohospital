@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useHospitalData } from '../hooks/useHospitalData';
-import { subscribeAppointments } from '../services/appointmentService';
+import { subscribeAppointmentsForScope } from '../services/appointmentService';
 import { ROLE_LABELS, type Appointment, type StaffRole } from '../types';
 import { getMedicineAlertLevel } from '../utils/format';
 
@@ -154,8 +154,16 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
       setAppointments([]);
       return;
     }
-    return subscribeAppointments(setAppointments, () => {});
-  }, [effectiveRole]);
+    return subscribeAppointmentsForScope(
+      {
+        role: effectiveRole,
+        uid: profile?.uid,
+        department: profile?.department,
+      },
+      setAppointments,
+      () => {}
+    );
+  }, [effectiveRole, profile?.uid, profile?.department]);
 
   const visibleNavItems = useMemo(() => {
     if (!effectiveRole) return [];
@@ -187,10 +195,26 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
     if (waitingPatients > 0 && (effectiveRole === 'doctor' || effectiveRole === 'admin')) {
       list.push({
         id: 'waiting-patients',
-        title: `${waitingPatients} bệnh nhân đã tiếp nhận đang chờ khám`,
+        title:
+          effectiveRole === 'doctor' && profile?.department
+            ? `${waitingPatients} bệnh nhân chờ khám tại ${profile.department}`
+            : `${waitingPatients} bệnh nhân đã tiếp nhận đang chờ khám`,
         subtitle: 'Mở hàng đợi khám để tiếp nhận và kê đơn thuốc',
         to: '/doctor-queue',
         tone: 'sky',
+      });
+    }
+
+    const scheduledForDoctor = appointments.filter(
+      (a) => a.status === 'pending' || a.status === 'checked_in'
+    ).length;
+    if (scheduledForDoctor > 0 && effectiveRole === 'doctor') {
+      list.push({
+        id: 'scheduled-for-dept',
+        title: `${scheduledForDoctor} phiếu đặt lịch mới vào ${profile?.department || 'khoa của bạn'}`,
+        subtitle: 'Đang chờ Quầy Tiếp nhận xác nhận & chuyển sang phòng khám',
+        to: '/doctor-queue',
+        tone: 'amber',
       });
     }
 
@@ -237,7 +261,7 @@ export const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }
     }
 
     return list.slice(0, 8);
-  }, [appointments, medicines, prescriptions, effectiveRole]);
+  }, [appointments, medicines, prescriptions, effectiveRole, profile?.department]);
 
   const quickResults = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();

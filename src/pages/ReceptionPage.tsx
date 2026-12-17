@@ -29,6 +29,10 @@ import {
   subscribeAppointments,
 } from '../services/appointmentService';
 import {
+  subscribeDoctorDirectory,
+  type DoctorDirectoryEntry,
+} from '../services/doctorDirectoryService';
+import {
   createPatientRecord,
   subscribePatients,
   updatePatientRecord,
@@ -63,6 +67,7 @@ export const ReceptionPage: React.FC = () => {
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
+  const [doctorDirectory, setDoctorDirectory] = useState<DoctorDirectoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,6 +91,7 @@ export const ReceptionPage: React.FC = () => {
   const [patGuardian, setPatGuardian] = useState('');
   const [patAddress, setPatAddress] = useState('');
   const [routeDepartment, setRouteDepartment] = useState(CLINICAL_DEPARTMENTS[0] || 'Khoa Khám bệnh');
+  const [assignedDoctorId, setAssignedDoctorId] = useState('');
   const [symptomNote, setSymptomNote] = useState('');
   const [receptionNote, setReceptionNote] = useState('');
   const [savingIntake, setSavingIntake] = useState(false);
@@ -108,11 +114,23 @@ export const ReceptionPage: React.FC = () => {
       }
     );
     const unsubPats = subscribePatients(setPatients, () => {});
+    const unsubDocs = subscribeDoctorDirectory(setDoctorDirectory);
     return () => {
       unsubApts();
       unsubPats();
+      unsubDocs();
     };
   }, []);
+
+  const departmentDoctors = useMemo(
+    () => doctorDirectory.filter((d) => d.department === routeDepartment),
+    [doctorDirectory, routeDepartment]
+  );
+
+  const selectedAssignedDoctor = useMemo(
+    () => departmentDoctors.find((d) => d.uid === assignedDoctorId) || null,
+    [departmentDoctors, assignedDoctorId]
+  );
 
   const kpis = useMemo(() => {
     let pending = 0;
@@ -192,6 +210,7 @@ export const ReceptionPage: React.FC = () => {
     setPatGuardian('');
     setPatAddress('');
     setRouteDepartment(CLINICAL_DEPARTMENTS[0] || 'Khoa Khám bệnh');
+    setAssignedDoctorId('');
     setSymptomNote('');
     setReceptionNote('');
     setIntakeOpen(true);
@@ -235,9 +254,14 @@ export const ReceptionPage: React.FC = () => {
     }
 
     const mappedDept = apt.department || mapSpecialtyToDepartment(apt.specialty);
-    setRouteDepartment(
-      CLINICAL_DEPARTMENTS.includes(mappedDept) ? mappedDept : CLINICAL_DEPARTMENTS[0] || 'Khoa Khám bệnh'
-    );
+    const resolvedDept = CLINICAL_DEPARTMENTS.includes(mappedDept)
+      ? mappedDept
+      : CLINICAL_DEPARTMENTS[0] || 'Khoa Khám bệnh';
+    setRouteDepartment(resolvedDept);
+    const preAssignedValid =
+      apt.doctorId &&
+      doctorDirectory.some((d) => d.uid === apt.doctorId && d.department === resolvedDept);
+    setAssignedDoctorId(preAssignedValid ? apt.doctorId : '');
     setSymptomNote(apt.note || '');
     setReceptionNote(apt.receptionNote || '');
     setIntakeOpen(true);
@@ -302,6 +326,8 @@ export const ReceptionPage: React.FC = () => {
           gender: patGender,
           address: patAddress,
           department: routeDepartment,
+          doctorId: selectedAssignedDoctor?.uid || '',
+          doctorName: selectedAssignedDoctor?.displayName || '',
           note: symptomNote,
           receptionNote,
           patientId: finalPatientId,
@@ -310,7 +336,7 @@ export const ReceptionPage: React.FC = () => {
         });
         toast.success(
           forwardToDoctor ? 'Đã tiếp nhận & chuyển sang Bác sĩ' : 'Đã lưu tiếp nhận bệnh nhân',
-          `${patName} (${finalPatientCode}) → ${routeDepartment}`
+          `${patName} (${finalPatientCode}) → ${routeDepartment}${selectedAssignedDoctor ? ` · BS ${selectedAssignedDoctor.displayName}` : ''}`
         );
       } else {
         const res = await createWalkInAppointment(profile, {
@@ -320,6 +346,8 @@ export const ReceptionPage: React.FC = () => {
           gender: patGender,
           address: patAddress,
           department: routeDepartment,
+          doctorId: selectedAssignedDoctor?.uid || '',
+          doctorName: selectedAssignedDoctor?.displayName || '',
           note: symptomNote,
           receptionNote,
           patientId: finalPatientId,
@@ -330,7 +358,7 @@ export const ReceptionPage: React.FC = () => {
           forwardToDoctor
             ? 'Đã tiếp nhận & chuyển bệnh nhân mới sang Bác sĩ'
             : 'Đã tiếp nhận bệnh nhân mới',
-          `Mã phiếu ${res.ticketCode} · ${patName} (${finalPatientCode})`
+          `Mã phiếu ${res.ticketCode} · ${patName} (${finalPatientCode}) → ${routeDepartment}${selectedAssignedDoctor ? ` · BS ${selectedAssignedDoctor.displayName}` : ''}`
         );
       }
 
@@ -619,6 +647,11 @@ export const ReceptionPage: React.FC = () => {
                       <div className="text-xs font-semibold text-slate-800">
                         {apt.department || mapSpecialtyToDepartment(apt.specialty)}
                       </div>
+                      {apt.doctorName && apt.status !== 'completed' && (
+                        <div className="text-[11px] font-medium text-sky-700 mt-0.5">
+                          BS phụ trách: {apt.doctorName}
+                        </div>
+                      )}
                       {apt.specialty && apt.specialty !== apt.department && (
                         <div className="text-[11px] text-slate-500 mt-0.5">{apt.specialty}</div>
                       )}
@@ -951,7 +984,18 @@ export const ReceptionPage: React.FC = () => {
                   </label>
                   <select
                     value={routeDepartment}
-                    onChange={(e) => setRouteDepartment(e.target.value)}
+                    onChange={(e) => {
+                      const nextDept = e.target.value;
+                      setRouteDepartment(nextDept);
+                      if (
+                        assignedDoctorId &&
+                        !doctorDirectory.some(
+                          (d) => d.uid === assignedDoctorId && d.department === nextDept
+                        )
+                      ) {
+                        setAssignedDoctorId('');
+                      }
+                    }}
                     className="w-full px-3 py-2 text-sm border border-sky-300 rounded-lg bg-sky-50/40 font-medium text-slate-900"
                   >
                     {CLINICAL_DEPARTMENTS.map((dept) => (
@@ -962,6 +1006,30 @@ export const ReceptionPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Chỉ định Bác sĩ tại {routeDepartment} (tùy chọn)
+                  </label>
+                  <select
+                    value={assignedDoctorId}
+                    onChange={(e) => setAssignedDoctorId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900"
+                  >
+                    <option value="">
+                      Tất cả bác sĩ thuộc {routeDepartment} (chuyển theo khoa)
+                    </option>
+                    {departmentDoctors.map((doc) => (
+                      <option key={doc.uid} value={doc.uid}>
+                        {doc.displayName}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {selectedAssignedDoctor
+                      ? `Phiếu khám sẽ chỉ hiển thị trên tài khoản BS ${selectedAssignedDoctor.displayName} (${routeDepartment}).`
+                      : `Phiếu khám sẽ chỉ hiển thị trên tài khoản các bác sĩ thuộc ${routeDepartment}.`}
+                  </p>
+                </div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Ghi chú tiếp nhận / Dấu hiệu sinh tồn sơ bộ
                   </label>

@@ -11,6 +11,10 @@ import {
   syncOwnVerifiedEmail,
   verifyTabSessionWithServer,
 } from '../services/authService';
+import {
+  backfillDoctorDirectoryAsAdmin,
+  syncSelfDoctorDirectory,
+} from '../services/doctorDirectoryService';
 import { syncExistingPrescriptionsToLookupIndex } from '../services/patientLookupIndexSync';
 import {
   getNormalizedAccountStatus,
@@ -326,6 +330,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void syncExistingPrescriptionsToLookupIndex(activeStaffRole, profile.uid);
     }
   }, [activeStaffRole, profile?.uid]);
+
+  useEffect(() => {
+    if (!activeStaffRole || !profile?.uid) return;
+    if (activeStaffRole === 'doctor') {
+      void syncSelfDoctorDirectory(profile);
+    } else if (activeStaffRole === 'admin') {
+      void backfillDoctorDirectoryAsAdmin();
+    }
+  }, [activeStaffRole, profile]);
 
   useEffect(() => {
     if (!firebaseUser?.emailVerified || !firebaseUser.email || !profile?.uid) return;

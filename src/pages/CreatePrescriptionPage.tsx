@@ -30,7 +30,7 @@ import { extractFriendlyFirebaseError } from '../firebase/errors';
 import { useHospitalData } from '../hooks/useHospitalData';
 import {
   completeAppointmentWithPrescription,
-  subscribeAppointments,
+  subscribeAppointmentsForScope,
 } from '../services/appointmentService';
 import {
   DEFAULT_HOSPITAL_CONFIG,
@@ -173,7 +173,12 @@ export const CreatePrescriptionPage: React.FC = () => {
       }
     );
     const unsubApts = !editId
-      ? subscribeAppointments(
+      ? subscribeAppointmentsForScope(
+          {
+            role: effectiveRole,
+            uid: profile?.uid,
+            department: profile?.department,
+          },
           (list) => {
             setWaitingAppointments(list.filter((a) => a.status === 'sent_to_doctor'));
           },
@@ -185,7 +190,7 @@ export const CreatePrescriptionPage: React.FC = () => {
       unsubPatients();
       unsubApts();
     };
-  }, [editId]);
+  }, [editId, effectiveRole, profile?.uid, profile?.department]);
 
   const activeMedicines = useMemo(
     () => medicines.filter((m) => m.isActive),
@@ -744,7 +749,9 @@ export const CreatePrescriptionPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <Stethoscope className="w-4 h-4 text-sky-700 shrink-0" />
               <span className="text-sm font-bold text-slate-900">
-                Bệnh nhân đã tiếp nhận đang chờ khám ({waitingAppointments.length})
+                {effectiveRole === 'doctor' && profile?.department
+                  ? `Bệnh nhân chờ khám tại ${profile.department} (${waitingAppointments.length})`
+                  : `Bệnh nhân đã tiếp nhận đang chờ khám (${waitingAppointments.length})`}
               </span>
             </div>
             <Link
@@ -777,6 +784,7 @@ export const CreatePrescriptionPage: React.FC = () => {
                   </div>
                   <div className={`text-[11px] mt-0.5 ${isSelected ? 'text-sky-100' : 'text-slate-500'}`}>
                     {apt.department}
+                    {apt.doctorName ? ` · BS ${apt.doctorName}` : ''}
                   </div>
                 </button>
               );

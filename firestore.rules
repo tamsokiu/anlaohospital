@@ -71,6 +71,19 @@ service cloud.firestore {
       return hasActiveRole(['doctor']);
     }
 
+    function isDoctorInDepartment(dept) {
+      let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
+      return isSignedIn()
+        && userDoc != null
+        && userDoc.data != null
+        && isActiveUserDoc(userDoc.data)
+        && userDoc.data.role == 'doctor'
+        && userDoc.data.department is string
+        && userDoc.data.department.size() >= 1
+        && dept is string
+        && userDoc.data.department == dept;
+    }
+
     function isActiveStaff() {
       return hasActiveRole(['admin', 'doctor', 'pharmacist', 'manager', 'receptionist']);
     }
@@ -441,6 +454,19 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidDoctorDirectoryEntry(data, doctorUid) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'department', 'isActive', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid', 'displayName', 'department', 'isActive', 'updatedAt'
+      ])
+      && isValidId(data.uid) && data.uid == doctorUid
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+      && data.department is string && data.department.size() >= 1 && data.department.size() <= 100
+      && data.isActive is bool
+      && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
 
     // Users (PII Isolated: Owner or Admin only; no auto-admin grant; self-create restricted to pending)
@@ -533,14 +559,34 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(patientId);
     }
 
-    // Appointments & Reception Intake Queue (Public homepage create only; staff-only reads/updates)
+    // Non-PII Public Doctor Directory (Department + Name only; strictly zero email/phone/staffCode)
+    match /doctorDirectory/{doctorUid} {
+      allow get, list: if true;
+      allow create, update: if isSignedIn()
+        && isValidId(doctorUid)
+        && isValidDoctorDirectoryEntry(incoming(), doctorUid)
+        && isRecentServerTime(incoming().updatedAt)
+        && (
+          isAdmin()
+          || (isOwner(doctorUid) && isDoctor() && incoming().isActive == true)
+        );
+      allow delete: if isAdmin() && isValidId(doctorUid);
+    }
+
+    // Appointments & Reception Intake Queue (Department & Doctor-scoped isolation enforced server-side)
     match /appointments/{appointmentId} {
-      allow get: if isSignedIn() && isValidId(appointmentId)
-        && hasActiveRole(['admin', 'receptionist', 'doctor', 'manager']);
-      allow list: if isSignedIn()
-        && hasActiveRole(['admin', 'receptionist', 'doctor', 'manager']);
+      allow get: if isSignedIn() && isValidId(appointmentId) && (
+        hasActiveRole(['admin', 'receptionist', 'manager'])
+        || (isDoctor() && existing().doctorId == request.auth.uid)
+        || (isDoctorInDepartment(existing().department) && existing().doctorId == '')
+      );
+      allow list: if isSignedIn() && (
+        hasActiveRole(['admin', 'receptionist', 'manager'])
+        || isDoctorInDepartment(resource.data.department)
+      );
       allow create: if isValidId(appointmentId)
         && isValidAppointment(incoming(), appointmentId)
+        && incoming().department.size() >= 1
         && isRecentServerTime(incoming().createdAt)
         && isRecentServerTime(incoming().updatedAt)
         && (
@@ -550,8 +596,12 @@ service cloud.firestore {
             && incoming().patientCode == ''
             && incoming().receivedBy == ''
             && incoming().receivedByName == ''
-            && incoming().doctorId == ''
-            && incoming().doctorName == ''
+            && (
+              (incoming().doctorId == '' && incoming().doctorName == '')
+              || (isValidId(incoming().doctorId)
+                  && incoming().doctorName.size() >= 1
+                  && exists(/databases/$(database)/documents/doctorDirectory/$(incoming().doctorId)))
+            )
             && incoming().prescriptionId == ''
             && incoming().prescriptionCode == '')
           || (isSignedIn()
@@ -559,8 +609,12 @@ service cloud.firestore {
             && incoming().source == 'walk_in'
             && incoming().status in ['checked_in', 'sent_to_doctor']
             && incoming().receivedBy == request.auth.uid
-            && incoming().doctorId == ''
-            && incoming().prescriptionId == '')
+            && (
+              (incoming().doctorId == '' && incoming().doctorName == '')
+              || (isValidId(incoming().doctorId) && incoming().doctorName.size() >= 1)
+            )
+            && incoming().prescriptionId == ''
+            && incoming().prescriptionCode == '')
         );
       allow update: if isSignedIn()
         && isValidId(appointmentId)
@@ -573,17 +627,19 @@ service cloud.firestore {
         && existing().status != 'completed'
         && existing().status != 'cancelled'
         && (
-          // Receptionist / Admin checks in patient, links patient record, forwards to doctor, or cancels
+          // Receptionist / Admin checks in patient, links patient record, assigns department/doctor, forwards, or cancels
           (hasActiveRole(['receptionist', 'admin'])
             && incoming().status in ['checked_in', 'sent_to_doctor', 'cancelled']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'fullName', 'phone', 'dob', 'gender', 'address',
               'specialty', 'department', 'preferredDate', 'note', 'receptionNote',
               'patientId', 'patientCode', 'receivedBy', 'receivedByName',
-              'receivedAt', 'forwardedAt', 'updatedAt'
+              'receivedAt', 'forwardedAt', 'doctorId', 'doctorName', 'updatedAt'
             ]))
-          // Doctor / Admin completes examination and links issued prescription
-          || (hasActiveRole(['doctor', 'admin'])
+          // Doctor (matching department & assignment) / Admin completes examination and links issued prescription
+          || ((isAdmin()
+              || (isDoctorInDepartment(existing().department)
+                  && (existing().doctorId == '' || existing().doctorId == request.auth.uid)))
             && existing().status == 'sent_to_doctor'
             && incoming().status == 'completed'
             && incoming().doctorId == request.auth.uid

@@ -9,11 +9,12 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { handleFirestoreError, OperationType } from '../firebase/errors';
-import type { Appointment, HospitalUser, PatientGender } from '../types';
+import type { Appointment, HospitalUser, PatientGender, StaffRole } from '../types';
 import { generateSafeId } from '../utils/format';
 import { BLUEPRINT_LIMITS, clampString } from '../utils/validation';
 import { createAuditLog } from './auditLogService';
@@ -24,9 +25,11 @@ export function mapSpecialtyToDepartment(specialty: string): string {
   if (s.includes('ngoại')) return 'Khoa Ngoại tổng hợp';
   if (s.includes('nhi')) return 'Khoa Nhi';
   if (s.includes('sản')) return 'Khoa Sản phụ khoa';
-  if (s.includes('cổ truyền') || s.includes('phục hồi')) return 'Khoa Y học cổ truyền - PHCN';
+  if (s.includes('cổ truyền') || s.includes('phục hồi') || s.includes('phcn')) {
+    return 'Khoa Y học cổ truyền - PHCN';
+  }
   if (s.includes('tim')) return 'Khoa Tim mạch';
-  if (s.includes('cấp cứu')) return 'Khoa Cấp cứu - Hồi sức';
+  if (s.includes('cấp cứu') || s.includes('hồi sức')) return 'Khoa Cấp cứu - Hồi sức';
   return 'Khoa Khám bệnh';
 }
 
@@ -41,6 +44,16 @@ export function generateAppointmentTicketCode(prefix: 'DK' | 'TN' = 'DK'): strin
   return `${prefix}-${year}-${digits}`;
 }
 
+function getTimestampMillis(ts: Appointment['createdAt'] | undefined): number {
+  if (!ts) return 0;
+  if (typeof (ts as { toMillis?: unknown }).toMillis === 'function') {
+    return (ts as { toMillis: () => number }).toMillis();
+  }
+  if (ts instanceof Date) return ts.getTime();
+  if (typeof ts === 'number') return ts;
+  return 0;
+}
+
 export interface PublicAppointmentInput {
   fullName: string;
   phone: string;
@@ -50,11 +63,14 @@ export interface PublicAppointmentInput {
   specialty: string;
   preferredDate?: string;
   note?: string;
+  doctorId?: string;
+  doctorName?: string;
 }
 
 /**
  * Public unauthenticated booking submission from the Hospital Home Page.
- * Writes strictly validated initial pending appointment document into /appointments/{id}.
+ * Writes strictly validated initial pending appointment document into /appointments/{id},
+ * routed to the canonical department (and optional specific doctor in that department).
  */
 export async function submitPublicAppointment(
   input: PublicAppointmentInput
@@ -63,6 +79,10 @@ export async function submitPublicAppointment(
   const ticketCode = generateAppointmentTicketCode('DK');
   const department = mapSpecialtyToDepartment(input.specialty);
   const path = `appointments/${id}`;
+  const cleanDoctorId = clampString((input.doctorId || '').trim(), 128);
+  const cleanDoctorName = cleanDoctorId
+    ? clampString((input.doctorName || '').trim(), BLUEPRINT_LIMITS.DISPLAY_NAME_MAX)
+    : '';
 
   try {
     await setDoc(doc(db, 'appointments', id), {
@@ -86,8 +106,8 @@ export async function submitPublicAppointment(
       receivedByName: '',
       receivedAt: null,
       forwardedAt: null,
-      doctorId: '',
-      doctorName: '',
+      doctorId: cleanDoctorId && cleanDoctorName ? cleanDoctorId : '',
+      doctorName: cleanDoctorId && cleanDoctorName ? cleanDoctorName : '',
       prescriptionId: '',
       prescriptionCode: '',
       completedAt: null,
@@ -101,6 +121,9 @@ export async function submitPublicAppointment(
   }
 }
 
+/**
+ * Full-hospital appointments subscription (Admin, Receptionist, Manager only).
+ */
 export function subscribeAppointments(
   onData: (list: Appointment[]) => void,
   onError: (err: Error) => void
@@ -122,6 +145,65 @@ export function subscribeAppointments(
   );
 }
 
+export interface AppointmentSubscriptionScope {
+  role: StaffRole | null;
+  uid?: string;
+  department?: string;
+}
+
+/**
+ * Role- and department-scoped appointments subscription synchronized with Firestore Security Rules:
+ * - Admin / Receptionist / Manager: all hospital appointments.
+ * - Doctor: strictly queries `where('department', '==', doctor.department)` (enforced server-side)
+ *   and filters out tickets explicitly assigned to another doctor in the same department.
+ */
+export function subscribeAppointmentsForScope(
+  scope: AppointmentSubscriptionScope,
+  onData: (list: Appointment[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  if (!scope.role) {
+    onData([]);
+    return () => {};
+  }
+
+  if (scope.role === 'admin' || scope.role === 'receptionist' || scope.role === 'manager') {
+    return subscribeAppointments(onData, onError);
+  }
+
+  if (scope.role === 'doctor') {
+    const dept = (scope.department || '').trim();
+    if (!dept || dept === 'Chưa phân khoa') {
+      onData([]);
+      return () => {};
+    }
+
+    const path = 'appointments';
+    // Single equality filter requires zero composite index and matches `isDoctorInDepartment(resource.data.department)`
+    const q = query(collection(db, path), where('department', '==', dept), limit(250));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs
+          .map((d) => d.data() as Appointment)
+          .filter((apt) => !apt.doctorId || apt.doctorId === scope.uid)
+          .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+        onData(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped as Error);
+        }
+      }
+    );
+  }
+
+  onData([]);
+  return () => {};
+}
+
 export async function getAppointmentById(appointmentId: string): Promise<Appointment | null> {
   const path = `appointments/${appointmentId}`;
   try {
@@ -139,6 +221,8 @@ export interface WalkInAppointmentInput {
   gender: PatientGender;
   address: string;
   department: string;
+  doctorId?: string;
+  doctorName?: string;
   note: string;
   receptionNote: string;
   patientId: string;
@@ -155,6 +239,10 @@ export async function createWalkInAppointment(
   const path = `appointments/${id}`;
   const status = input.forwardImmediately ? 'sent_to_doctor' : 'checked_in';
   const todayIso = new Date().toISOString().slice(0, 10);
+  const cleanDoctorId = clampString((input.doctorId || '').trim(), 128);
+  const cleanDoctorName = cleanDoctorId
+    ? clampString((input.doctorName || '').trim(), BLUEPRINT_LIMITS.DISPLAY_NAME_MAX)
+    : '';
 
   try {
     await setDoc(doc(db, 'appointments', id), {
@@ -178,8 +266,8 @@ export async function createWalkInAppointment(
       receivedByName: clampString(actor.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       receivedAt: serverTimestamp(),
       forwardedAt: input.forwardImmediately ? serverTimestamp() : null,
-      doctorId: '',
-      doctorName: '',
+      doctorId: cleanDoctorId && cleanDoctorName ? cleanDoctorId : '',
+      doctorName: cleanDoctorId && cleanDoctorName ? cleanDoctorName : '',
       prescriptionId: '',
       prescriptionCode: '',
       completedAt: null,
@@ -194,7 +282,7 @@ export async function createWalkInAppointment(
       action: input.forwardImmediately ? 'WALKIN_FORWARD_DOCTOR' : 'WALKIN_CHECKIN',
       targetType: 'appointment',
       targetId: id,
-      details: `Tiếp nhận trực tiếp ${input.fullName} (${input.patientCode}) - Mã ${ticketCode} -> ${input.department}`,
+      details: `Tiếp nhận trực tiếp ${input.fullName} (${input.patientCode}) - Mã ${ticketCode} -> ${input.department}${cleanDoctorName ? ` (BS: ${cleanDoctorName})` : ''}`,
     });
 
     return { id, ticketCode };
@@ -210,6 +298,8 @@ export interface ReceptionIntakeUpdateInput {
   gender: PatientGender;
   address: string;
   department: string;
+  doctorId?: string;
+  doctorName?: string;
   note: string;
   receptionNote: string;
   patientId: string;
@@ -224,6 +314,10 @@ export async function processAppointmentIntake(
 ): Promise<void> {
   const path = `appointments/${appointment.id}`;
   const nextStatus = input.forwardToDoctor ? 'sent_to_doctor' : 'checked_in';
+  const cleanDoctorId = clampString((input.doctorId || '').trim(), 128);
+  const cleanDoctorName = cleanDoctorId
+    ? clampString((input.doctorName || '').trim(), BLUEPRINT_LIMITS.DISPLAY_NAME_MAX)
+    : '';
 
   try {
     await updateDoc(doc(db, 'appointments', appointment.id), {
@@ -234,6 +328,8 @@ export async function processAppointmentIntake(
       gender: input.gender,
       address: clampString(input.address, BLUEPRINT_LIMITS.PATIENT_ADDRESS_MAX),
       department: clampString(input.department, BLUEPRINT_LIMITS.DEPARTMENT_MAX),
+      doctorId: cleanDoctorId && cleanDoctorName ? cleanDoctorId : '',
+      doctorName: cleanDoctorId && cleanDoctorName ? cleanDoctorName : '',
       note: clampString(input.note, BLUEPRINT_LIMITS.NOTES_MAX),
       receptionNote: clampString(input.receptionNote, BLUEPRINT_LIMITS.NOTES_MAX),
       patientId: clampString(input.patientId, 128),
@@ -252,7 +348,7 @@ export async function processAppointmentIntake(
       action: input.forwardToDoctor ? 'FORWARD_TO_DOCTOR' : 'CHECKIN_APPOINTMENT',
       targetType: 'appointment',
       targetId: appointment.id,
-      details: `${input.forwardToDoctor ? 'Tiếp nhận & chuyển bác sĩ' : 'Tiếp nhận phiếu'} ${appointment.ticketCode} (${input.fullName} - ${input.patientCode}) -> ${input.department}`,
+      details: `${input.forwardToDoctor ? 'Tiếp nhận & chuyển bác sĩ' : 'Tiếp nhận phiếu'} ${appointment.ticketCode} (${input.fullName} - ${input.patientCode}) -> ${input.department}${cleanDoctorName ? ` (BS: ${cleanDoctorName})` : ''}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -295,7 +391,7 @@ export async function forwardAppointmentToDoctor(
       action: 'FORWARD_TO_DOCTOR',
       targetType: 'appointment',
       targetId: appointment.id,
-      details: `Chuyển bệnh nhân ${appointment.fullName} (${appointment.ticketCode}) sang ${targetDept}`,
+      details: `Chuyển bệnh nhân ${appointment.fullName} (${appointment.ticketCode}) sang ${targetDept}${appointment.doctorName ? ` (BS: ${appointment.doctorName})` : ''}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
+  Building2,
+  CalendarClock,
   CheckCircle2,
   Clock,
   FilePlus2,
@@ -16,25 +19,35 @@ import { TableSkeleton } from '../components/LoadingSpinner';
 import { normalizeVietnameseSearch } from '../components/MedicineSearchPicker';
 import { useAuth } from '../contexts/AuthContext';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
-import { subscribeAppointments } from '../services/appointmentService';
-import type { Appointment } from '../types';
+import { subscribeAppointmentsForScope } from '../services/appointmentService';
+import { APPOINTMENT_STATUS_LABELS, type Appointment } from '../types';
 import { formatDateOnly, formatDateTime, formatNumber } from '../utils/format';
 
 export const DoctorQueuePage: React.FC = () => {
-  const { profile } = useAuth();
+  const { profile, effectiveRole } = useAuth();
   const navigate = useNavigate();
+  const isAdmin = effectiveRole === 'admin';
+  const doctorDepartment = (profile?.department || '').trim();
+  const hasAssignedDepartment =
+    Boolean(doctorDepartment) && doctorDepartment !== 'Chưa phân khoa';
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<'waiting' | 'completed'>('waiting');
+  const [tab, setTab] = useState<'waiting' | 'scheduled' | 'completed'>('waiting');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
 
   useEffect(() => {
     setLoading(true);
-    const unsub = subscribeAppointments(
+    setError(null);
+    const unsub = subscribeAppointmentsForScope(
+      {
+        role: effectiveRole,
+        uid: profile?.uid,
+        department: doctorDepartment,
+      },
       (list) => {
         setAppointments(list);
         setLoading(false);
@@ -45,10 +58,15 @@ export const DoctorQueuePage: React.FC = () => {
       }
     );
     return () => unsub();
-  }, []);
+  }, [effectiveRole, profile?.uid, doctorDepartment]);
 
   const waitingList = useMemo(
     () => appointments.filter((a) => a.status === 'sent_to_doctor'),
+    [appointments]
+  );
+
+  const scheduledList = useMemo(
+    () => appointments.filter((a) => a.status === 'pending' || a.status === 'checked_in'),
     [appointments]
   );
 
@@ -65,32 +83,42 @@ export const DoctorQueuePage: React.FC = () => {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
   }, [appointments]);
 
-  const myDeptCount = useMemo(() => {
-    if (!profile?.department) return 0;
-    return waitingList.filter((a) => a.department === profile.department).length;
-  }, [waitingList, profile?.department]);
-
   const displayed = useMemo(() => {
-    const source = tab === 'waiting' ? waitingList : completedList;
+    const source =
+      tab === 'waiting'
+        ? waitingList
+        : tab === 'scheduled'
+          ? scheduledList
+          : completedList;
     const nq = normalizeVietnameseSearch(search);
     const tokens = nq ? nq.split(/\s+/).filter(Boolean) : [];
     return source.filter((a) => {
-      if (deptFilter !== 'all' && a.department !== deptFilter) return false;
+      if (isAdmin && deptFilter !== 'all' && a.department !== deptFilter) return false;
       if (tokens.length === 0) return true;
       const hay = normalizeVietnameseSearch(
-        `${a.ticketCode} ${a.fullName} ${a.patientCode} ${a.phone} ${a.department} ${a.note} ${a.receptionNote}`
+        `${a.ticketCode} ${a.fullName} ${a.patientCode} ${a.phone} ${a.department} ${a.doctorName} ${a.note} ${a.receptionNote}`
       );
       return tokens.every((t) => hay.includes(t));
     });
-  }, [tab, waitingList, completedList, deptFilter, search]);
+  }, [tab, waitingList, scheduledList, completedList, isAdmin, deptFilter, search]);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Bệnh nhân chờ khám</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-slate-900">Bệnh nhân chờ khám</h1>
+            {!isAdmin && hasAssignedDepartment && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-sky-50 text-sky-800 border border-sky-200">
+                <Building2 className="w-3.5 h-3.5" />
+                {doctorDepartment}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-slate-500 mt-1">
-            Danh sách người bệnh đã được Quầy Tiếp nhận hoàn tất hồ sơ và chuyển sang để Bác sĩ khám, kê đơn thuốc.
+            {isAdmin
+              ? 'Toàn bộ phiếu khám và lịch hẹn đã được phân luồng theo từng chuyên khoa trên hệ thống.'
+              : `Hiển thị riêng các phiếu khám và lịch đặt từ Trang chủ được chọn vào ${hasAssignedDepartment ? doctorDepartment : 'chuyên khoa của bạn'}.`}
           </p>
         </div>
 
@@ -103,6 +131,22 @@ export const DoctorQueuePage: React.FC = () => {
         </Link>
       </div>
 
+      {!isAdmin && !hasAssignedDepartment && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-sm text-amber-900">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">Tài khoản bác sĩ chưa được phân chuyên khoa công tác</p>
+            <p className="text-xs text-amber-800 mt-0.5">
+              Để nhận phiếu khám từ Quầy Tiếp nhận và Trang chủ đúng chuyên khoa, vui lòng cập nhật{' '}
+              <Link to="/profile" className="font-semibold underline">
+                Khoa / Phòng công tác trong Hồ sơ cá nhân
+              </Link>{' '}
+              hoặc liên hệ Quản trị viên.
+            </p>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800">
           {error}
@@ -111,29 +155,57 @@ export const DoctorQueuePage: React.FC = () => {
 
       {/* Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <button
+          type="button"
+          onClick={() => setTab('waiting')}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors ${
+            tab === 'waiting' ? 'border-sky-400 ring-2 ring-sky-500/15' : 'border-slate-200 hover:border-sky-300'
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">Đang chờ khám toàn viện</p>
+            <p className="text-xs font-medium text-slate-500">
+              {isAdmin ? 'Chờ khám toàn viện' : `Chờ khám tại ${doctorDepartment || 'khoa'}`}
+            </p>
             <Clock className="w-4 h-4 text-sky-600" />
           </div>
           <p className="text-2xl font-bold font-mono-tabular text-sky-700 mt-1">
             {formatNumber(waitingList.length)}
           </p>
-        </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">Đã tiếp nhận &amp; sẵn sàng khám</p>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <button
+          type="button"
+          onClick={() => setTab('scheduled')}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors ${
+            tab === 'scheduled'
+              ? 'border-amber-400 ring-2 ring-amber-500/15'
+              : 'border-slate-200 hover:border-amber-300'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-slate-500">
-              Chờ khám tại {profile?.department || 'khoa của bạn'}
+              Phiếu đặt lịch / Đang tiếp nhận
             </p>
-            <Stethoscope className="w-4 h-4 text-amber-600" />
+            <CalendarClock className="w-4 h-4 text-amber-600" />
           </div>
           <p className="text-2xl font-bold font-mono-tabular text-amber-700 mt-1">
-            {formatNumber(myDeptCount)}
+            {formatNumber(scheduledList.length)}
           </p>
-        </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Đặt lịch Trang chủ hoặc đang làm thủ tục quầy
+          </p>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <button
+          type="button"
+          onClick={() => setTab('completed')}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors ${
+            tab === 'completed'
+              ? 'border-teal-400 ring-2 ring-teal-500/15'
+              : 'border-slate-200 hover:border-teal-300'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-slate-500">Đã khám &amp; kê đơn</p>
             <CheckCircle2 className="w-4 h-4 text-teal-600" />
@@ -141,67 +213,59 @@ export const DoctorQueuePage: React.FC = () => {
           <p className="text-2xl font-bold font-mono-tabular text-teal-700 mt-1">
             {formatNumber(completedList.length)}
           </p>
-        </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">Hoàn tất khám và cấp đơn thuốc</p>
+        </button>
       </div>
 
       {/* Controls & Queue List */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setTab('waiting')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                  tab === 'waiting' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                Chờ khám ({waitingList.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('completed')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                  tab === 'completed' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                Đã khám &amp; Kê đơn ({completedList.length})
-              </button>
-            </div>
-
-            {profile?.department && (
-              <button
-                type="button"
-                onClick={() =>
-                  setDeptFilter((prev) =>
-                    prev === profile.department ? 'all' : profile.department
-                  )
-                }
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                  deptFilter === profile.department
-                    ? 'bg-sky-600 text-white border-sky-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300'
-                }`}
-              >
-                Khoa của tôi ({myDeptCount})
-              </button>
-            )}
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setTab('waiting')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                tab === 'waiting' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Chờ khám ({waitingList.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('scheduled')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                tab === 'scheduled' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Đặt lịch / Đang tiếp nhận ({scheduledList.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('completed')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                tab === 'completed' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Đã khám &amp; Kê đơn ({completedList.length})
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value)}
-              aria-label="Lọc theo khoa"
-              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg"
-            >
-              <option value="all">Tất cả khoa khám</option>
-              {departments.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            {isAdmin && (
+              <select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                aria-label="Lọc theo khoa"
+                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg"
+              >
+                <option value="all">Tất cả khoa khám</option>
+                {departments.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -233,12 +297,16 @@ export const DoctorQueuePage: React.FC = () => {
               title={
                 tab === 'waiting'
                   ? 'Hiện chưa có bệnh nhân nào đang chờ khám'
-                  : 'Chưa có bệnh nhân nào hoàn tất khám từ quầy tiếp nhận'
+                  : tab === 'scheduled'
+                    ? 'Chưa có lịch hẹn mới nào đặt vào khoa'
+                    : 'Chưa có bệnh nhân nào hoàn tất khám từ quầy tiếp nhận'
               }
               description={
                 tab === 'waiting'
-                  ? 'Khi nhân viên tiếp nhận hoàn tất hồ sơ và chuyển bệnh nhân sang, danh sách sẽ hiển thị ngay tại đây.'
-                  : 'Các ca khám đã kê đơn thuốc sẽ được lưu lại tại tab này.'
+                  ? `Khi quầy tiếp nhận hoàn tất hồ sơ và chuyển bệnh nhân vào ${isAdmin ? 'các chuyên khoa' : doctorDepartment || 'khoa của bạn'}, phiếu khám sẽ hiển thị ngay tại đây.`
+                  : tab === 'scheduled'
+                    ? `Các phiếu đặt lịch từ Trang chủ chọn ${isAdmin ? 'chuyên khoa' : doctorDepartment || 'khoa của bạn'} sẽ hiển thị tự động ngay tại đây.`
+                    : 'Các ca khám đã kê đơn thuốc sẽ được lưu lại tại tab này.'
               }
             />
           ) : (
@@ -247,10 +315,10 @@ export const DoctorQueuePage: React.FC = () => {
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4 whitespace-nowrap">Mã phiếu</th>
                   <th className="py-3 px-4 min-w-[210px]">Người bệnh</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Khoa phân luồng</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Khoa &amp; Bác sĩ phụ trách</th>
                   <th className="py-3 px-4 min-w-[230px]">Triệu chứng &amp; Ghi chú tiếp nhận</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Thời gian chuyển</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Thao tác</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Thời gian</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Thao tác / Trạng thái</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -298,8 +366,15 @@ export const DoctorQueuePage: React.FC = () => {
                       <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded bg-sky-50 text-sky-800 border border-sky-200">
                         {apt.department}
                       </span>
+                      {apt.doctorName && (
+                        <div className="text-[11px] font-medium text-indigo-700 mt-1">
+                          {apt.doctorId === profile?.uid && apt.status !== 'completed'
+                            ? `Chỉ định: ${apt.doctorName} (Bạn)`
+                            : `BS: ${apt.doctorName}`}
+                        </div>
+                      )}
                       {apt.receivedByName && (
-                        <div className="text-[11px] text-slate-500 mt-1">
+                        <div className="text-[11px] text-slate-500 mt-0.5">
                           Tiếp nhận: {apt.receivedByName}
                         </div>
                       )}
@@ -318,7 +393,12 @@ export const DoctorQueuePage: React.FC = () => {
                     </td>
 
                     <td className="py-3 px-4 align-top whitespace-nowrap font-mono-tabular text-xs text-slate-500">
-                      {formatDateTime(apt.forwardedAt || apt.createdAt)}
+                      <div>{formatDateTime(apt.forwardedAt || apt.createdAt)}</div>
+                      {apt.preferredDate && (
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Hẹn: {formatDateOnly(apt.preferredDate)}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3 px-4 align-top text-right whitespace-nowrap">
@@ -331,6 +411,10 @@ export const DoctorQueuePage: React.FC = () => {
                           <Stethoscope className="w-3.5 h-3.5" />
                           Khám &amp; Kê đơn
                         </button>
+                      ) : apt.status === 'pending' || apt.status === 'checked_in' ? (
+                        <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                          {APPOINTMENT_STATUS_LABELS[apt.status]}
+                        </span>
                       ) : apt.prescriptionId ? (
                         <Link
                           to={`/prescriptions/${apt.prescriptionId}`}

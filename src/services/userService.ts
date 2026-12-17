@@ -19,6 +19,7 @@ import { emailToInviteId } from '../utils/format';
 import { BLUEPRINT_LIMITS, clampString } from '../utils/validation';
 import { createAuditLog } from './auditLogService';
 import { normalizeUserDoc } from './authService';
+import { syncDoctorDirectoryByAdmin } from './doctorDirectoryService';
 import { syncUserClaimsServerSide } from './patientLookupService';
 
 export function subscribeUsers(
@@ -124,6 +125,14 @@ export async function createStaffAccountByAdmin(
 
     await syncUserClaimsServerSide({
       uid: createdAuth.uid,
+      role: input.role,
+      isActive: true,
+    });
+
+    await syncDoctorDirectoryByAdmin({
+      uid: createdAuth.uid,
+      displayName,
+      department: input.department.trim(),
       role: input.role,
       isActive: true,
     });
@@ -261,6 +270,14 @@ export async function updateUserByAdmin(
       });
     }
 
+    await syncDoctorDirectoryByAdmin({
+      uid: targetUid,
+      displayName: updates.displayName,
+      department: updates.department,
+      role: updates.role,
+      isActive: nextActive,
+    });
+
     await createAuditLog({
       actorId: actor.uid,
       actorName: actor.displayName,
@@ -298,6 +315,14 @@ export async function toggleUserActiveStatus(
         isActive: nextActive,
       });
     }
+
+    await syncDoctorDirectoryByAdmin({
+      uid: targetUser.uid,
+      displayName: targetUser.displayName,
+      department: targetUser.department,
+      role: targetUser.role,
+      isActive: nextActive,
+    });
 
     await createAuditLog({
       actorId: actor.uid,
@@ -464,6 +489,14 @@ export async function transferUserLoginEmailByAdmin(
       isActive: true,
     });
 
+    await syncDoctorDirectoryByAdmin({
+      uid: createdAuth.uid,
+      displayName: targetUser.displayName,
+      department: targetUser.department,
+      role: input.role,
+      isActive: true,
+    });
+
     const shouldLockOld = Boolean(input.lockOldAccount) && targetUser.uid !== actor.uid;
     if (shouldLockOld) {
       await updateDoc(doc(db, 'users', targetUser.uid), {
@@ -480,6 +513,14 @@ export async function transferUserLoginEmailByAdmin(
           isActive: false,
         });
       }
+
+      await syncDoctorDirectoryByAdmin({
+        uid: targetUser.uid,
+        displayName: targetUser.displayName,
+        department: targetUser.department,
+        role: targetUser.role,
+        isActive: false,
+      });
     }
 
     if (normalizedOld) {

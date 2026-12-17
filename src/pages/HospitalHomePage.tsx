@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -17,7 +17,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { extractFriendlyFirebaseError } from '../firebase/errors';
-import { submitPublicAppointment } from '../services/appointmentService';
+import {
+  mapSpecialtyToDepartment,
+  submitPublicAppointment,
+} from '../services/appointmentService';
+import {
+  subscribeDoctorDirectory,
+  type DoctorDirectoryEntry,
+} from '../services/doctorDirectoryService';
 import type { PatientGender } from '../types';
 import {
   BUILDING_1_FLOORS,
@@ -93,6 +100,8 @@ export const HospitalHomePage: React.FC = () => {
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState<PatientGender>('Nam');
   const [specialty, setSpecialty] = useState('Khoa Khám bệnh tổng quát');
+  const [selectedDoctorId, setSelectedDoctorId] = useState('');
+  const [doctorDirectory, setDoctorDirectory] = useState<DoctorDirectoryEntry[]>([]);
   const [preferredDate, setPreferredDate] = useState('');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState('');
@@ -102,8 +111,26 @@ export const HospitalHomePage: React.FC = () => {
     fullName: string;
     phone: string;
     specialty: string;
+    department: string;
+    doctorName: string;
     preferredDate: string;
   } | null>(null);
+
+  useEffect(() => {
+    return subscribeDoctorDirectory(setDoctorDirectory);
+  }, []);
+
+  const mappedDepartment = useMemo(() => mapSpecialtyToDepartment(specialty), [specialty]);
+
+  const departmentDoctors = useMemo(
+    () => doctorDirectory.filter((d) => d.department === mappedDepartment),
+    [doctorDirectory, mappedDepartment]
+  );
+
+  const selectedDoctor = useMemo(
+    () => departmentDoctors.find((d) => d.uid === selectedDoctorId) || null,
+    [departmentDoctors, selectedDoctorId]
+  );
 
   const filteredTechniques = useMemo(() => {
     const q = techniqueSearch.trim().toLowerCase();
@@ -117,6 +144,19 @@ export const HospitalHomePage: React.FC = () => {
     () => filteredTechniques.reduce((sum, item) => sum + item.count, 0),
     [filteredTechniques]
   );
+
+  const handleSpecialtyChange = (nextSpecialty: string) => {
+    setSpecialty(nextSpecialty);
+    const nextDept = mapSpecialtyToDepartment(nextSpecialty);
+    if (selectedDoctorId) {
+      const stillValid = doctorDirectory.some(
+        (d) => d.uid === selectedDoctorId && d.department === nextDept
+      );
+      if (!stillValid) {
+        setSelectedDoctorId('');
+      }
+    }
+  };
 
   const handleRegistrationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,6 +185,8 @@ export const HospitalHomePage: React.FC = () => {
         specialty,
         preferredDate,
         note,
+        doctorId: selectedDoctor?.uid || '',
+        doctorName: selectedDoctor?.displayName || '',
       });
 
       setSubmittedTicket({
@@ -152,6 +194,8 @@ export const HospitalHomePage: React.FC = () => {
         fullName: cleanName,
         phone: cleanPhone,
         specialty,
+        department: created.department,
+        doctorName: selectedDoctor?.displayName || '',
         preferredDate: preferredDate || 'Sớm nhất trong ngày làm việc',
       });
     } catch (err) {
@@ -649,7 +693,18 @@ export const HospitalHomePage: React.FC = () => {
                             href="#lien-he"
                             onClick={() => {
                               setSubmittedTicket(null);
-                              setSpecialty(expert.bookingSpecialty);
+                              handleSpecialtyChange(expert.bookingSpecialty);
+                              const targetDept = mapSpecialtyToDepartment(expert.bookingSpecialty);
+                              const expertNameLower = expert.name.toLowerCase();
+                              const matchedDoc = doctorDirectory.find((d) => {
+                                if (d.department !== targetDept) return false;
+                                const docNameLower = d.displayName.toLowerCase();
+                                return (
+                                  docNameLower.includes(expertNameLower) ||
+                                  expertNameLower.includes(docNameLower)
+                                );
+                              });
+                              setSelectedDoctorId(matchedDoc ? matchedDoc.uid : '');
                               setNote(expert.bookingNote);
                             }}
                             className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-semibold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap"
@@ -1382,20 +1437,30 @@ export const HospitalHomePage: React.FC = () => {
                         </strong>
                       </p>
                       <p>
-                        <span className="text-slate-500">Chuyên khoa:</span>{' '}
-                        <strong className="text-slate-900">{submittedTicket.specialty}</strong>
+                        <span className="text-slate-500">Chuyên khoa tiếp nhận:</span>{' '}
+                        <strong className="text-slate-900">{submittedTicket.department}</strong>
                       </p>
                       <p>
                         <span className="text-slate-500">Ngày dự kiến:</span>{' '}
                         <strong className="text-slate-900">{submittedTicket.preferredDate}</strong>
                       </p>
+                      {submittedTicket.doctorName && (
+                        <p className="sm:col-span-2">
+                          <span className="text-slate-500">Bác sĩ đã chọn:</span>{' '}
+                          <strong className="text-sky-800">{submittedTicket.doctorName}</strong>
+                        </p>
+                      )}
                     </div>
 
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      Phiếu đặt lịch của bạn đã được chuyển trực tiếp tới{' '}
-                      <strong className="text-slate-800">Quầy Tiếp nhận bệnh viện</strong>. Nhân
-                      viên tiếp nhận sẽ tiếp đón, hoàn thiện hồ sơ và chuyển bạn vào phòng khám bác
-                      sĩ. Cần hỗ trợ ngay vui lòng gọi{' '}
+                      Phiếu đặt lịch của bạn đã được chuyển tới{' '}
+                      <strong className="text-slate-800">Quầy Tiếp nhận bệnh viện</strong> và đồng
+                      bộ vào hàng đợi{' '}
+                      <strong className="text-slate-800">{submittedTicket.department}</strong>
+                      {submittedTicket.doctorName
+                        ? ` (BS ${submittedTicket.doctorName})`
+                        : ''}
+                      . Cần hỗ trợ ngay vui lòng gọi{' '}
                       <a
                         href={`tel:${HOSPITAL_INFO.phone.replace(/[\s.]/g, '')}`}
                         className="font-mono-tabular font-bold text-sky-800 hover:underline"
@@ -1413,6 +1478,7 @@ export const HospitalHomePage: React.FC = () => {
                         setPhone('');
                         setDob('');
                         setGender('Nam');
+                        setSelectedDoctorId('');
                         setNote('');
                       }}
                       className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
@@ -1477,16 +1543,18 @@ export const HospitalHomePage: React.FC = () => {
                         <select
                           id="reg-specialty"
                           value={specialty}
-                          onChange={(e) => setSpecialty(e.target.value)}
+                          onChange={(e) => handleSpecialtyChange(e.target.value)}
                           className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-700"
                         >
                           <option value="Khoa Khám bệnh tổng quát">Khoa Khám bệnh tổng quát</option>
-                          <option value="Khoa Nội">Khoa Nội</option>
+                          <option value="Khoa Nội">Khoa Nội tổng hợp</option>
                           <option value="Khoa Ngoại – Liên chuyên khoa">
-                            Khoa Ngoại – Liên chuyên khoa
+                            Khoa Ngoại tổng hợp – Liên chuyên khoa
                           </option>
                           <option value="Khoa Nhi">Khoa Nhi</option>
                           <option value="Khoa Sản phụ khoa">Khoa Sản phụ khoa</option>
+                          <option value="Khoa Tim mạch">Khoa Tim mạch</option>
+                          <option value="Khoa Cấp cứu - Hồi sức">Khoa Cấp cứu - Hồi sức</option>
                           <option value="Khoa Y học cổ truyền – Phục hồi chức năng">
                             Khoa Y học cổ truyền – Phục hồi chức năng
                           </option>
@@ -1499,6 +1567,32 @@ export const HospitalHomePage: React.FC = () => {
                         </select>
                       </div>
 
+                      <div>
+                        <label
+                          htmlFor="reg-doctor"
+                          className="block text-xs font-semibold text-slate-700 mb-1.5"
+                        >
+                          Bác sĩ khám tại {mappedDepartment}
+                        </label>
+                        <select
+                          id="reg-doctor"
+                          value={selectedDoctorId}
+                          onChange={(e) => setSelectedDoctorId(e.target.value)}
+                          className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-700"
+                        >
+                          <option value="">
+                            Bác sĩ trực thuộc {mappedDepartment} (Bất kỳ)
+                          </option>
+                          {departmentDoctors.map((doc) => (
+                            <option key={doc.uid} value={doc.uid}>
+                              {doc.displayName} ({doc.department})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
                         <label
                           htmlFor="reg-date"
@@ -1514,15 +1608,13 @@ export const HospitalHomePage: React.FC = () => {
                           className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-700"
                         />
                       </div>
-                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label
                           htmlFor="reg-dob"
                           className="block text-xs font-semibold text-slate-700 mb-1.5"
                         >
-                          Ngày sinh (không bắt buộc)
+                          Ngày sinh (tùy chọn)
                         </label>
                         <input
                           id="reg-dob"

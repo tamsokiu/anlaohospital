@@ -340,6 +340,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ticketCode", "source", "status", "fullName", "phone", "dob", "gender", "address", "specialty", "department", "preferredDate", "note", "receptionNote", "patientId", "patientCode", "receivedBy", "receivedByName", "doctorId", "doctorName", "prescriptionId", "prescriptionCode", "createdAt", "updatedAt"]
+    },
+    "DoctorDirectoryEntry": {
+      "title": "DoctorDirectoryEntry",
+      "description": "Danh bạ công khai không chứa PII của các bác sĩ đang công tác theo chuyên khoa để phân luồng đặt lịch và tiếp nhận khám bệnh",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "department", "isActive", "updatedAt"]
     }
   },
   "firestore": {
@@ -397,7 +410,11 @@
     },
     "/appointments/{appointmentId}": {
       "schema": { "$ref": "#/entities/Appointment" },
-      "description": "Phiếu đặt lịch khám từ trang chủ và hồ sơ tiếp nhận chuyển sang bác sĩ khám"
+      "description": "Phiếu đặt lịch khám từ trang chủ và hồ sơ tiếp nhận chuyển sang bác sĩ khám (phân quyền theo khoa và bác sĩ phụ trách)"
+    },
+    "/doctorDirectory/{doctorUid}": {
+      "schema": { "$ref": "#/entities/DoctorDirectoryEntry" },
+      "description": "Danh bạ bác sĩ theo khoa không chứa PII phục vụ chọn bác sĩ khi đặt lịch và tiếp nhận"
     }
   }
 }
