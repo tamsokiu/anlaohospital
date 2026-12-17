@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Copy,
   Edit3,
@@ -27,12 +28,16 @@ import { extractFriendlyFirebaseError } from '../firebase/errors';
 import {
   createStaffAccountByAdmin,
   deleteStaffInvite,
+  findStaffCodeConflictInList,
+  generateUniqueStaffCode,
+  normalizeStaffCode,
   subscribeUserInvites,
   subscribeUsers,
   toggleUserActiveStatus,
   transferUserLoginEmailByAdmin,
   updateStaffInviteEmail,
   updateUserByAdmin,
+  validateStaffCodeFormat,
 } from '../services/userService';
 import {
   HOSPITAL_DEPARTMENTS,
@@ -57,6 +62,7 @@ function generateTemporaryPassword(length = 10): string {
 interface IssuedCredentialsSummary {
   title: string;
   displayName: string;
+  staffCode?: string;
   role: UserRole;
   email: string;
   password: string;
@@ -84,6 +90,7 @@ export const UserManagementPage: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('doctor');
   const [newCode, setNewCode] = useState('');
+  const [newCodeManuallyEdited, setNewCodeManuallyEdited] = useState(false);
   const [newDept, setNewDept] = useState(HOSPITAL_DEPARTMENTS[0]);
   const [newPhone, setNewPhone] = useState('');
   const [creating, setCreating] = useState(false);
@@ -154,6 +161,61 @@ export const UserManagementPage: React.FC = () => {
     return filtered.slice(start, start + pageSize);
   }, [filtered, page, pageSize]);
 
+  const createCodeStatus = useMemo(() => {
+    const trimmed = newCode.trim();
+    if (!trimmed) {
+      return { normalized: '', formatError: null as string | null, conflict: null };
+    }
+    try {
+      const normalized = validateStaffCodeFormat(trimmed);
+      const conflict = findStaffCodeConflictInList(normalized, users, invites);
+      return { normalized, formatError: null as string | null, conflict };
+    } catch (err) {
+      return {
+        normalized: normalizeStaffCode(trimmed),
+        formatError: err instanceof Error ? err.message : 'Mã nhân viên không hợp lệ.',
+        conflict: null,
+      };
+    }
+  }, [newCode, users, invites]);
+
+  const editCodeStatus = useMemo(() => {
+    if (!editingUser) {
+      return { normalized: '', formatError: null as string | null, conflict: null };
+    }
+    const trimmed = editCode.trim();
+    if (!trimmed) {
+      return { normalized: '', formatError: null as string | null, conflict: null };
+    }
+    try {
+      const normalized = validateStaffCodeFormat(trimmed);
+      const conflict = findStaffCodeConflictInList(normalized, users, invites, {
+        excludeUid: editingUser.uid,
+      });
+      return { normalized, formatError: null as string | null, conflict };
+    } catch (err) {
+      return {
+        normalized: normalizeStaffCode(trimmed),
+        formatError: err instanceof Error ? err.message : 'Mã nhân viên không hợp lệ.',
+        conflict: null,
+      };
+    }
+  }, [editCode, editingUser, users, invites]);
+
+  const openCreateModal = () => {
+    const defaultRole: UserRole = 'doctor';
+    setNewEmail('');
+    setNewPassword('');
+    setShowNewPassword(false);
+    setNewName('');
+    setNewRole(defaultRole);
+    setNewCode(generateUniqueStaffCode(defaultRole, users, invites));
+    setNewCodeManuallyEdited(false);
+    setNewDept(HOSPITAL_DEPARTMENTS[0]);
+    setNewPhone('');
+    setCreateOpen(true);
+  };
+
   const handleCreateStaffAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) return;
@@ -163,6 +225,17 @@ export const UserManagementPage: React.FC = () => {
     }
     if (newPassword.length < 6) {
       toast.error('Mật khẩu đăng nhập phải có ít nhất 6 ký tự.');
+      return;
+    }
+    if (createCodeStatus.formatError) {
+      toast.error('Mã nhân viên không hợp lệ', createCodeStatus.formatError);
+      return;
+    }
+    if (createCodeStatus.conflict) {
+      toast.error(
+        'Trùng mã nhân viên',
+        `Mã "${createCodeStatus.normalized}" đã được sử dụng bởi ${createCodeStatus.conflict.displayName} (${createCodeStatus.conflict.email}).`
+      );
       return;
     }
 
@@ -178,7 +251,7 @@ export const UserManagementPage: React.FC = () => {
           password: issuedPassword,
           displayName: issuedName,
           role: issuedRole,
-          staffCode: newCode || `NV-${Date.now().toString().slice(-4)}`,
+          staffCode: newCode.trim(),
           department: newDept,
           phone: newPhone,
         },
@@ -186,7 +259,7 @@ export const UserManagementPage: React.FC = () => {
       );
       toast.success(
         'Đã cấp tài khoản nhân sự thành công',
-        `${issuedName} có thể đăng nhập ngay bằng Email & Mật khẩu (${created.email}).`
+        `${issuedName} (${created.staffCode}) có thể đăng nhập ngay bằng Email & Mật khẩu (${created.email}).`
       );
       setCreateOpen(false);
       setNewEmail('');
@@ -194,10 +267,12 @@ export const UserManagementPage: React.FC = () => {
       setShowNewPassword(false);
       setNewName('');
       setNewCode('');
+      setNewCodeManuallyEdited(false);
       setNewPhone('');
       setIssuedCredentials({
         title: 'Đã cấp tài khoản nhân sự thành công',
         displayName: issuedName,
+        staffCode: created.staffCode,
         role: issuedRole,
         email: created.email,
         password: issuedPassword,
@@ -224,6 +299,17 @@ export const UserManagementPage: React.FC = () => {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile || !editingUser) return;
+    if (editCodeStatus.formatError) {
+      toast.error('Mã nhân viên không hợp lệ', editCodeStatus.formatError);
+      return;
+    }
+    if (editCodeStatus.conflict) {
+      toast.error(
+        'Trùng mã nhân viên',
+        `Mã "${editCodeStatus.normalized}" đã được sử dụng bởi ${editCodeStatus.conflict.displayName} (${editCodeStatus.conflict.email}).`
+      );
+      return;
+    }
 
     const ok = await confirm({
       title: 'Xác nhận cập nhật tài khoản & phân quyền',
@@ -354,9 +440,12 @@ export const UserManagementPage: React.FC = () => {
     if (!issuedCredentials) return;
     const text = [
       `Tài khoản AN LAO HOSPITAL - ${issuedCredentials.displayName} (${ROLE_LABELS[issuedCredentials.role]})`,
+      issuedCredentials.staffCode ? `Mã nhân viên: ${issuedCredentials.staffCode}` : null,
       `Email đăng nhập: ${issuedCredentials.email}`,
       `Mật khẩu: ${issuedCredentials.password}`,
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
     try {
       await navigator.clipboard.writeText(text);
       toast.success('Đã sao chép thông tin đăng nhập');
@@ -407,11 +496,7 @@ export const UserManagementPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              setNewPassword('');
-              setShowNewPassword(false);
-              setCreateOpen(true);
-            }}
+            onClick={openCreateModal}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors whitespace-nowrap"
           >
             <UserPlus className="w-4 h-4" />
@@ -460,7 +545,7 @@ export const UserManagementPage: React.FC = () => {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Tìm theo tên hoặc email..."
+              placeholder="Tìm theo tên, email hoặc mã NV..."
               className="w-full sm:w-72 pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20"
             />
           </div>
@@ -711,12 +796,18 @@ export const UserManagementPage: React.FC = () => {
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Vai trò</label>
                   <select
                     value={newRole}
-                    onChange={(e) => setNewRole(e.target.value as UserRole)}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      setNewRole(nextRole);
+                      if (!newCodeManuallyEdited || !newCode.trim()) {
+                        setNewCode(generateUniqueStaffCode(nextRole, users, invites));
+                      }
+                    }}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                   >
                     <option value="doctor">Bác sĩ điều trị</option>
@@ -727,16 +818,63 @@ export const UserManagementPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mã nhân viên</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">Mã nhân viên</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewCode(generateUniqueStaffCode(newRole, users, invites));
+                        setNewCodeManuallyEdited(false);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 hover:text-sky-800"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Tạo mã tự động
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={newCode}
-                    onChange={(e) => setNewCode(e.target.value)}
-                    placeholder="BS-102"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-tabular"
+                    onChange={(e) => {
+                      setNewCode(e.target.value.toUpperCase());
+                      setNewCodeManuallyEdited(true);
+                    }}
+                    placeholder="VD: BS-105"
+                    className={`w-full px-3 py-2 text-sm border rounded-lg font-mono-tabular uppercase focus:outline-none focus:ring-2 ${
+                      createCodeStatus.conflict || createCodeStatus.formatError
+                        ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-300 focus:ring-sky-500/20 focus:border-sky-600'
+                    }`}
                   />
                 </div>
               </div>
+              {createCodeStatus.conflict && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>
+                    Mã nhân viên <strong className="font-mono-tabular">{createCodeStatus.normalized}</strong> đã trùng với{' '}
+                    <strong>{createCodeStatus.conflict.displayName}</strong>
+                    {createCodeStatus.conflict.email ? ` (${createCodeStatus.conflict.email})` : ''}. Vui lòng đổi mã khác hoặc bấm <strong>Tạo mã tự động</strong>.
+                  </span>
+                </div>
+              )}
+              {!createCodeStatus.conflict && createCodeStatus.formatError && (
+                <p className="text-xs text-rose-700 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{createCodeStatus.formatError}</span>
+                </p>
+              )}
+              {!createCodeStatus.conflict && !createCodeStatus.formatError && createCodeStatus.normalized && (
+                <p className="text-[11px] text-emerald-700 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Mã nhân viên <strong className="font-mono-tabular">{createCodeStatus.normalized}</strong> hợp lệ, chưa trùng lặp.
+                  </span>
+                </p>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Khoa / Phòng</label>
@@ -776,7 +914,7 @@ export const UserManagementPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={creating}
+                  disabled={creating || Boolean(createCodeStatus.conflict) || Boolean(createCodeStatus.formatError)}
                   className="px-4 py-2 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-60 rounded-lg"
                 >
                   {creating ? 'Đang tạo tài khoản...' : 'Tạo tài khoản nhân sự'}
@@ -852,15 +990,50 @@ export const UserManagementPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mã nhân viên</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">Mã nhân viên</label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditCode(generateUniqueStaffCode(editRole, users, invites))
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 hover:text-sky-800"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Tạo mã mới
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={editCode}
-                    onChange={(e) => setEditCode(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-tabular"
+                    onChange={(e) => setEditCode(e.target.value.toUpperCase())}
+                    className={`w-full px-3 py-2 text-sm border rounded-lg font-mono-tabular uppercase focus:outline-none focus:ring-2 ${
+                      editCodeStatus.conflict || editCodeStatus.formatError
+                        ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-300 focus:ring-sky-500/20 focus:border-sky-600'
+                    }`}
                   />
                 </div>
               </div>
+              {editCodeStatus.conflict && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>
+                    Mã nhân viên <strong className="font-mono-tabular">{editCodeStatus.normalized}</strong> đã trùng với{' '}
+                    <strong>{editCodeStatus.conflict.displayName}</strong>
+                    {editCodeStatus.conflict.email ? ` (${editCodeStatus.conflict.email})` : ''}. Vui lòng chọn mã khác.
+                  </span>
+                </div>
+              )}
+              {!editCodeStatus.conflict && editCodeStatus.formatError && (
+                <p className="text-xs text-rose-700 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{editCodeStatus.formatError}</span>
+                </p>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Khoa / Phòng</label>
                 <select
@@ -907,8 +1080,8 @@ export const UserManagementPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingEdit}
-                  className="px-4 py-2 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg"
+                  disabled={savingEdit || Boolean(editCodeStatus.conflict) || Boolean(editCodeStatus.formatError)}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-60 rounded-lg"
                 >
                   {savingEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
                 </button>
@@ -1137,6 +1310,14 @@ export const UserManagementPage: React.FC = () => {
             </div>
 
             <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
+              {issuedCredentials.staffCode && (
+                <div>
+                  <span className="text-slate-500 block">Mã nhân viên</span>
+                  <span className="font-mono-tabular font-bold text-slate-900 text-sm select-all">
+                    {issuedCredentials.staffCode}
+                  </span>
+                </div>
+              )}
               <div>
                 <span className="text-slate-500 block">Email đăng nhập</span>
                 <span className="font-mono-tabular font-bold text-slate-900 text-sm select-all">

@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -21,6 +22,143 @@ import { createAuditLog } from './auditLogService';
 import { normalizeUserDoc } from './authService';
 import { syncDoctorDirectoryByAdmin } from './doctorDirectoryService';
 import { syncUserClaimsServerSide } from './patientLookupService';
+
+const ROLE_STAFF_CODE_PREFIX: Record<UserRole, string> = {
+  doctor: 'BS',
+  pharmacist: 'DS',
+  receptionist: 'TN',
+  manager: 'QL',
+  admin: 'AD',
+  pending: 'NV',
+};
+
+const STAFF_CODE_FORMAT_REGEX = /^[A-Z0-9][A-Z0-9._-]{1,31}$/;
+
+export function normalizeStaffCode(raw: string): string {
+  return (raw || '')
+    .replace(/[\u200B-\u200D\uFEFF\s]+/g, '')
+    .replace(/[–—−]/g, '-')
+    .toUpperCase();
+}
+
+export function validateStaffCodeFormat(raw: string): string {
+  const normalized = normalizeStaffCode(raw);
+  if (!normalized) {
+    return '';
+  }
+  if (normalized.length > BLUEPRINT_LIMITS.STAFF_CODE_MAX || !STAFF_CODE_FORMAT_REGEX.test(normalized)) {
+    throw new Error(
+      `Mã nhân viên không hợp lệ (2–${BLUEPRINT_LIMITS.STAFF_CODE_MAX} ký tự, chỉ gồm chữ cái không dấu, chữ số và dấu - . _).`
+    );
+  }
+  return normalized;
+}
+
+export interface StaffCodeConflict {
+  source: 'user' | 'invite';
+  id: string;
+  staffCode: string;
+  displayName: string;
+  email: string;
+}
+
+export function findStaffCodeConflictInList(
+  rawCode: string,
+  users: Pick<HospitalUser, 'uid' | 'staffCode' | 'displayName' | 'email'>[],
+  invites: Pick<UserInvite, 'id' | 'staffCode' | 'displayName' | 'email'>[] = [],
+  options?: { excludeUid?: string; excludeInviteId?: string }
+): StaffCodeConflict | null {
+  const targetKey = normalizeStaffCode(rawCode);
+  if (!targetKey) return null;
+
+  for (const u of users) {
+    if (options?.excludeUid && u.uid === options.excludeUid) continue;
+    if (normalizeStaffCode(u.staffCode || '') === targetKey) {
+      return {
+        source: 'user',
+        id: u.uid,
+        staffCode: u.staffCode || targetKey,
+        displayName: u.displayName || 'Nhân sự',
+        email: u.email || '',
+      };
+    }
+  }
+
+  for (const inv of invites) {
+    if (options?.excludeInviteId && inv.id === options.excludeInviteId) continue;
+    if (normalizeStaffCode(inv.staffCode || '') === targetKey) {
+      return {
+        source: 'invite',
+        id: inv.id,
+        staffCode: inv.staffCode || targetKey,
+        displayName: inv.displayName || 'Hồ sơ chờ kích hoạt',
+        email: inv.email || '',
+      };
+    }
+  }
+
+  return null;
+}
+
+export function generateUniqueStaffCode(
+  role: UserRole,
+  users: Pick<HospitalUser, 'staffCode'>[],
+  invites: Pick<UserInvite, 'staffCode'>[] = []
+): string {
+  const prefix = ROLE_STAFF_CODE_PREFIX[role] || 'NV';
+  const used = new Set<string>();
+  let maxNum = 0;
+  const prefixRegex = new RegExp(`^${prefix}-(\\d+)$`);
+
+  const register = (raw?: string) => {
+    const norm = normalizeStaffCode(raw || '');
+    if (!norm) return;
+    used.add(norm);
+    const match = norm.match(prefixRegex);
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    }
+  };
+
+  for (const u of users) register(u.staffCode);
+  for (const inv of invites) register(inv.staffCode);
+
+  let nextNum = maxNum + 1;
+  while (nextNum < 100000) {
+    const candidate = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+    if (!used.has(candidate)) {
+      return candidate;
+    }
+    nextNum += 1;
+  }
+
+  return `${prefix}-${Date.now().toString().slice(-5)}`;
+}
+
+async function fetchLiveStaffDirectoryForUniqueness(): Promise<{
+  users: HospitalUser[];
+  invites: UserInvite[];
+}> {
+  const [usersSnap, invitesSnap] = await Promise.all([
+    getDocs(query(collection(db, 'users'), limit(500))),
+    getDocs(query(collection(db, 'userInvites'), limit(200))),
+  ]);
+
+  const users = usersSnap.docs.map((d) => normalizeUserDoc(d.data() as Partial<HospitalUser>, d.id));
+  const invites = invitesSnap.docs.map((d) => d.data() as UserInvite);
+  return { users, invites };
+}
+
+function formatDuplicateStaffCodeError(code: string, conflict: StaffCodeConflict): string {
+  const ownerLabel =
+    conflict.source === 'invite'
+      ? `hồ sơ chờ kích hoạt ${conflict.displayName}${conflict.email ? ` (${conflict.email})` : ''}`
+      : `nhân sự ${conflict.displayName}${conflict.email ? ` (${conflict.email})` : ''}`;
+  return `Mã nhân viên "${code}" đã được sử dụng bởi ${ownerLabel}. Vui lòng chọn mã nhân viên khác.`;
+}
 
 export function subscribeUsers(
   onData: (users: HospitalUser[]) => void,
@@ -76,7 +214,7 @@ export async function createStaffAccountByAdmin(
     phone?: string;
   },
   existingUsers: HospitalUser[] = []
-): Promise<{ uid: string; email: string }> {
+): Promise<{ uid: string; email: string; staffCode: string }> {
   const normalizedEmail = validateStaffEmail(input.email);
   const displayName = input.displayName.trim();
   if (!displayName) {
@@ -89,13 +227,32 @@ export async function createStaffAccountByAdmin(
     throw new Error('Vui lòng chọn một vai trò nhân sự hợp lệ.');
   }
 
-  const duplicateUser = existingUsers.find(
+  const rawRequestedCode = validateStaffCodeFormat(input.staffCode);
+
+  // Authoritative live check against Firestore BEFORE creating a Firebase Auth account
+  const { users: liveUsers, invites: liveInvites } = await fetchLiveStaffDirectoryForUniqueness();
+  const mergedUsersMap = new Map<string, HospitalUser>();
+  for (const u of existingUsers) mergedUsersMap.set(u.uid, u);
+  for (const u of liveUsers) mergedUsersMap.set(u.uid, u);
+  const allUsers = Array.from(mergedUsersMap.values());
+
+  const duplicateUser = allUsers.find(
     (u) => u.email.trim().toLowerCase() === normalizedEmail
   );
   if (duplicateUser) {
     throw new Error(
       `Email ${normalizedEmail} đã tồn tại trên hệ thống (nhân sự: ${duplicateUser.displayName}).`
     );
+  }
+
+  let resolvedStaffCode = rawRequestedCode;
+  if (resolvedStaffCode) {
+    const codeConflict = findStaffCodeConflictInList(resolvedStaffCode, allUsers, liveInvites);
+    if (codeConflict) {
+      throw new Error(formatDuplicateStaffCodeError(resolvedStaffCode, codeConflict));
+    }
+  } else {
+    resolvedStaffCode = generateUniqueStaffCode(input.role, allUsers, liveInvites);
   }
 
   const createdAuth = await createStaffAuthAccount(normalizedEmail, input.password, displayName);
@@ -109,10 +266,7 @@ export async function createStaffAccountByAdmin(
       role: input.role,
       status: 'active',
       isBlocked: false,
-      staffCode: clampString(
-        input.staffCode.trim() || `NV-${Date.now().toString().slice(-4)}`,
-        BLUEPRINT_LIMITS.STAFF_CODE_MAX
-      ),
+      staffCode: clampString(resolvedStaffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
       department: clampString(input.department.trim(), BLUEPRINT_LIMITS.DEPARTMENT_MAX),
       phone: clampString((input.phone || '').trim(), BLUEPRINT_LIMITS.PHONE_MAX),
       avatarUrl: '',
@@ -144,10 +298,10 @@ export async function createStaffAccountByAdmin(
       action: 'CREATE_USER',
       targetType: 'user',
       targetId: createdAuth.uid,
-      details: `Cấp tài khoản Email/Mật khẩu cho ${displayName} (${createdAuth.email}) - Vai trò: ${input.role}`,
+      details: `Cấp tài khoản Email/Mật khẩu cho ${displayName} (${createdAuth.email}) - Mã NV: ${resolvedStaffCode} - Vai trò: ${input.role}`,
     });
 
-    return createdAuth;
+    return { ...createdAuth, staffCode: resolvedStaffCode };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -169,6 +323,18 @@ export async function createStaffInvite(
   const path = `userInvites/${id}`;
   let opType = OperationType.CREATE;
   try {
+    const normalizedCode = validateStaffCodeFormat(input.staffCode);
+    const { users: liveUsers, invites: liveInvites } = await fetchLiveStaffDirectoryForUniqueness();
+    const resolvedStaffCode =
+      normalizedCode || generateUniqueStaffCode(input.role, liveUsers, liveInvites);
+
+    const codeConflict = findStaffCodeConflictInList(resolvedStaffCode, liveUsers, liveInvites, {
+      excludeInviteId: id,
+    });
+    if (codeConflict) {
+      throw new Error(formatDuplicateStaffCodeError(resolvedStaffCode, codeConflict));
+    }
+
     const inviteRef = doc(db, 'userInvites', id);
     const existingSnap = await getDoc(inviteRef);
 
@@ -177,7 +343,7 @@ export async function createStaffInvite(
       await updateDoc(inviteRef, {
         displayName: clampString(input.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
         role: input.role,
-        staffCode: clampString(input.staffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
+        staffCode: clampString(resolvedStaffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
         department: clampString(input.department, BLUEPRINT_LIMITS.DEPARTMENT_MAX),
         isActive: Boolean(input.isActive),
         updatedAt: serverTimestamp(),
@@ -188,7 +354,7 @@ export async function createStaffInvite(
         email: clampString(normalizedEmail, BLUEPRINT_LIMITS.EMAIL_MAX),
         displayName: clampString(input.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
         role: input.role,
-        staffCode: clampString(input.staffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
+        staffCode: clampString(resolvedStaffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
         department: clampString(input.department, BLUEPRINT_LIMITS.DEPARTMENT_MAX),
         isActive: Boolean(input.isActive),
         createdBy: actor.uid,
@@ -204,11 +370,17 @@ export async function createStaffInvite(
       action: existingSnap.exists() ? 'UPDATE_USER_INVITE' : 'CREATE_USER',
       targetType: 'user',
       targetId: id,
-      details: `${existingSnap.exists() ? 'Cập nhật' : 'Khởi tạo'} phân quyền nhân sự ${input.displayName} (${normalizedEmail}) - Vai trò: ${input.role}`,
+      details: `${existingSnap.exists() ? 'Cập nhật' : 'Khởi tạo'} phân quyền nhân sự ${input.displayName} (${normalizedEmail}) - Mã NV: ${resolvedStaffCode} - Vai trò: ${input.role}`,
     });
 
     return id;
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Mã nhân viên') || error.message.includes('đã được sử dụng'))
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, opType, path);
   }
 }
@@ -250,13 +422,27 @@ export async function updateUserByAdmin(
   const nextBlocked = !isPending && !updates.isActive;
   const nextStatus = nextBlocked ? 'blocked' : isPending ? 'pending' : 'active';
 
+  const normalizedStaffCode = validateStaffCodeFormat(updates.staffCode);
+  if (normalizedStaffCode) {
+    const { users: liveUsers, invites: liveInvites } = await fetchLiveStaffDirectoryForUniqueness();
+    const codeConflict = findStaffCodeConflictInList(
+      normalizedStaffCode,
+      liveUsers,
+      liveInvites,
+      { excludeUid: targetUid }
+    );
+    if (codeConflict) {
+      throw new Error(formatDuplicateStaffCodeError(normalizedStaffCode, codeConflict));
+    }
+  }
+
   try {
     const payload: Record<string, unknown> = {
       displayName: clampString(updates.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
       role: updates.role,
       status: nextStatus,
       isBlocked: nextBlocked,
-      staffCode: clampString(updates.staffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
+      staffCode: clampString(normalizedStaffCode, BLUEPRINT_LIMITS.STAFF_CODE_MAX),
       department: clampString(updates.department, BLUEPRINT_LIMITS.DEPARTMENT_MAX),
       phone: clampString(updates.phone, BLUEPRINT_LIMITS.PHONE_MAX),
       isActive: nextActive,
@@ -290,7 +476,7 @@ export async function updateUserByAdmin(
       action: 'UPDATE_USER',
       targetType: 'user',
       targetId: targetUid,
-      details: `Cập nhật tài khoản ${updates.displayName}: vai trò=${updates.role}, trạng thái=${nextStatus}`,
+      details: `Cập nhật tài khoản ${updates.displayName}: mã NV=${normalizedStaffCode || '—'}, vai trò=${updates.role}, trạng thái=${nextStatus}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
